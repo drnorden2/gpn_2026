@@ -1,0 +1,5 @@
+# Generated output — never committed (no-binaries policy). Rebuild with render_gif.py.
+build/
+*.gif
+*.png
+__pycache__/

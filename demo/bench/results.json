@@ -1,0 +1,1066 @@
+{
+  "fs_1bit": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MISS",
+      "score": -1
+    }
+  ],
+  "objdither": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "ERROR",
+      "score": -2
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MISS",
+      "score": -1
+    }
+  ],
+  "ordered_1bit": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MISS",
+      "score": -1
+    }
+  ],
+  "roto": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "ERROR",
+      "score": -2
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MISS",
+      "score": -1
+    }
+  ],
+  "shade2": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MISS",
+      "score": -1
+    }
+  ],
+  "shade3": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "ERROR",
+      "score": -2
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MATCH",
+      "score": 1
+    }
+  ],
+  "shade3_linear": [
+    {
+      "id": "n01440764_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n01440764_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02102040_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n02979186_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03000684_01",
+      "verdict": "ERROR",
+      "score": -2
+    },
+    {
+      "id": "n03000684_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03028079_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_00",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03394916_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03394916_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03417042_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03425413_01",
+      "verdict": "MATCH",
+      "score": 1
+    },
+    {
+      "id": "n03425413_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03445777_02",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_00",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_01",
+      "verdict": "MISS",
+      "score": -1
+    },
+    {
+      "id": "n03888257_02",
+      "verdict": "MISS",
+      "score": -1
+    }
+  ]
+}

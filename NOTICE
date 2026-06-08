@@ -1,0 +1,92 @@
+Third-Party Component Notices
+==============================
+
+All original source code in this repository is MIT-licensed (see LICENSE).
+The following third-party components are referenced; none of them are
+distributed in this repository — they are fetched by the user from their
+respective official sources.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+PicoMEM DOS Drivers
+-------------------
+Required for: running on the Compaq (packet driver, NE2000, EMS, etc.)
+License: GNU General Public License v2.0
+Official source: https://github.com/FreddyVRetro/ISA-PicoMEM
+Full GPL-2.0 text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+Relevant files (NOT included here; place in picomem/drivers/):
+  PM2000.COM  PMINIT.EXE  PMEMM.EXE  PMMOUSE.EXE
+  PMDFS3.EXE  PICOMEM.EXE  ASTCLOCK.COM  USE!UMBS.SYS
+  NE2000.COM (generic Crynwr NE2000 packet driver for DOSBox tests)
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+mTCP Network Tools (open-source subset)
+----------------------------------------
+Required for: DOS networking (DHCP, FTP, PING)
+License: GNU General Public License v3.0
+Official source: http://brutmanlabs.org/mTCP/
+
+Relevant files (NOT included here):
+  DOS tools (place in picomem/drivers/mtcp/):
+    dhcp.exe  ftp.exe  ftpsrv.exe  htget.exe
+    ircjr.exe  nc.exe  ping.exe  COPYING.TXT
+  Source (required to build the DOS streaming clients):
+    mTCP-src_2025-01-10.zip → extract to virtvga/dos/mtcp/
+
+Note: mTCP also ships netdrive.exe / netdrive.sys / httpserv.exe which
+are closed-source. Do not use or redistribute those.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+DOSBox-staging (patched build)
+-------------------------------
+Our streaming modules (virtvga/boxstream/, virtvga/boxaudio/,
+virtvga/boxkeys/) are patches applied to DOSBox-staging.
+When combined with DOSBox-staging, the resulting binary is
+licensed under GPL-2.0-or-later.
+
+The patch + our C++ source is MIT; the combined compiled binary is GPL-2.0+.
+We do NOT distribute the compiled binary — virtvga/build.sh reproduces it
+from scratch by cloning dosbox-staging at a known tag and applying our patch.
+
+DOSBox-staging upstream: https://github.com/dosbox-staging/dosbox-staging
+DOSBox-staging license:  GPL-2.0-or-later
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+FastDoom (git submodule)
+------------------------
+The FastDoom source lives in virtvga/doom-wireframe/FastDoom/ as a git
+submodule pointing to the upstream repository.
+License: GNU General Public License v2.0
+Upstream: https://github.com/viti95/FastDoom
+
+Our contribution: virtvga/doom-wireframe/FastDoom/FASTDOOM/i_cpq.c and
+  i_cpq.h (the Compaq Portable III text-mode backend). These files are
+  MIT-licensed and GPL-2.0+ when combined with the FastDoom codebase.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+NOT INCLUDED — user-supplied components
+-----------------------------------------
+The following are required to build and run parts of this project but are
+NOT in this repository:
+
+  MS-DOS 6.22       Microsoft proprietary; not open-sourced.
+                    The default build path uses FreeDOS (GPL) instead.
+                    If you own MS-DOS 6.22 install media, you may use it
+                    on your own machine.
+
+  DOOM shareware    doom1.wad — id Software shareware data.
+                    Not committed here. Obtain through id Software's or
+                    Bethesda's official channels.
+
+  Compaq SETUP.EXE  Proprietary Compaq/HP firmware utility.
+                    Ships with the Compaq Portable III; if you own the
+                    machine, you own the right to use it.
+
+  UNISOUND.COM      JazeFox freeware PnP configurator (required for AWE32
+                    on a 286; Creative's CTCM needs a 386).
+                    Official download: https://github.com/JazeFox/Unisound

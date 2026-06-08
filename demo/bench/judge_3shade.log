@@ -1,0 +1,10 @@
+judging 30 images x 7 variants with gemma4:e4b
+  orig 1/30  orig 2/30  orig 3/30  orig 4/30  orig 5/30  orig 6/30  orig 7/30  orig 8/30  orig 9/30  orig 10/30  orig 11/30  orig 12/30  orig 13/30  orig 14/30  orig 15/30  orig 16/30  orig 17/30  orig 18/30  orig 19/30  orig 20/30  orig 21/30  orig 22/30  orig 23/30  orig 24/30  orig 25/30  orig 26/30  orig 27/30  orig 28/30  orig 29/30  orig 30/30
+  fs_1bit        done  (30 renders, 12 min elapsed)
+  objdither      done  (60 renders, 24 min elapsed)
+  ordered_1bit   done  (90 renders, 36 min elapsed)
+  roto           done  (120 renders, 48 min elapsed)
+  shade2         done  (150 renders, 60 min elapsed)
+  shade3         done  (180 renders, 72 min elapsed)
+  shade3_linear  done  (210 renders, 84 min elapsed)
+wrote results.json  (5069s)

@@ -1,0 +1,6 @@
+compaq
+compaq
+xfermode passive
+put OUT.TXT CMD.OUT
+delete CMD.GO
+quit

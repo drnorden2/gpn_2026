@@ -1,0 +1,3 @@
+[submodule "virtvga/doom-wireframe/FastDoom"]
+	path = virtvga/doom-wireframe/FastDoom
+	url = https://github.com/viti95/FastDoom.git

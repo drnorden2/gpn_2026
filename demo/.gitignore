@@ -1,0 +1,16 @@
+# --- copyrighted content: kept LOCAL, never committed ---
+# Source film footage (the Matrix clip) and any derived caption dialogue.
+source_frames/
+caption/matrix.captions.txt
+# (the neutral caption/captions.example.txt IS committed)
+
+# --- generated / binary artifacts (no binaries in git) ---
+build/
+*.cap
+*.bin
+*.exe
+*.EXE
+*.obj
+*.mp4
+*.gif
+__pycache__/

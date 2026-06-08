@@ -1,0 +1,6 @@
+compaq
+compaq
+xfermode passive
+get TRIG.BAT
+delete GO.TRG
+quit

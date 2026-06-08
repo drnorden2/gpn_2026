@@ -1,0 +1,97 @@
+# =====================================================================
+# Compaq Portable III + PicoMEM — full dependency manifest
+# =====================================================================
+# This file is pip-valid: `pip install -r requirements.txt` installs ONLY
+# the Python packages below. Everything else is documented as comments
+# (system tools, toolchains, and external artifacts) because pip cannot
+# install them. Full detail + licensing/rights notes:
+#   concepts/publish/06-dependencies.md
+#
+# IMPORTANT — rights policy:
+#   This project does NOT ship, mirror, or link downloads of any software
+#   you must own a license for. Proprietary artifacts (MS-DOS 6.22, full
+#   DOOM, etc.) are listed as USER-SUPPLIED: you must already have the
+#   rights. The default build path uses fully-free substitutes (FreeDOS)
+#   so nothing proprietary is required.
+# =====================================================================
+
+
+# ---------------------------------------------------------------------
+# Python packages  (pip-installable — the only active lines in this file)
+# Use Apple's /usr/bin/python3 on this Mac: Homebrew Python 3.14 is broken.
+# ---------------------------------------------------------------------
+pyftpdlib        # MIT — Mac-side FTP share (ftp_server.py) + control loop
+numpy            # BSD-3-Clause — image/dither math in the downsampler
+pillow           # MIT-CMU (HPND) — image I/O, contact sheets, previews
+pygame           # LGPL-2.1 — CLIENT-ONLY: virtvga/boxclient/boxclient.py (the
+                 #   graphical remote-DOOM viewer on Computer 2). Host/sender side
+                 #   and every other tool do NOT need it; the terminal client
+                 #   (boxclient_tty.py) is zero-dep. Install with /usr/bin/python3.
+
+
+# ---------------------------------------------------------------------
+# System tools  (install via Homebrew / package manager — NOT pip)
+#   brew install mtools dosbox-x dosbox-staging nasm imagemagick
+#   + Docker Desktop (for the Open Watcom DOS C toolchain image)
+# ---------------------------------------------------------------------
+# mtools           # GPL-3.0 — build/edit the FAT16 disk image (mcopy/mdir/mformat/mpartition)
+# dosbox-x         # GPL-2.0+ — boot/verify MS-DOS images (use cputype=auto)
+# dosbox-staging   # GPL-2.0+ — base emulator; patched into the virtual-gfx-card sender
+# nasm             # BSD-2-Clause — assembles render.asm (mode-13h demo path)
+# imagemagick      # ImageMagick License (Apache-2.0-style) — `convert`/`magick` for previews
+# docker           # Apache-2.0 (engine) — runs the Open Watcom build container
+# coreutils/dd     # part of the OS — raw image creation
+# diskutil         # macOS built-in — mount/unmount the SD card (use `unmount`, never `eject`)
+
+
+# ---------------------------------------------------------------------
+# Build toolchains  (pulled on demand by build scripts — NOT committed)
+# ---------------------------------------------------------------------
+# open-watcom      # Sybase Open Watcom Public License 1.0 — 16-bit DOS C compiler
+#                  #   pulled via Docker image (mmastrac/openwatcom:2021-06-01).
+#                  #   We ship C SOURCE, not Watcom-built .EXEs (avoids OWL runtime
+#                  #   ambiguity + the no-binaries-in-git rule).
+# cmake/ninja/meson/vcpkg
+#                  # permissive (BSD/Apache/MIT) — used by virtual-gfx-card/build.sh
+#                  #   to clone + patch + build dosbox-staging from scratch.
+
+
+# ---------------------------------------------------------------------
+# Fetched-at-build, freely redistributable artifacts (scripts pull these)
+# ---------------------------------------------------------------------
+# FreeDOS          # GPL — DEFAULT operating system for the disk image.
+#                  #   https://www.freedos.org/  (redistributable; the legal default)
+# PicoMEM drivers  # GPL-2.0 — PM2000.COM, PMINIT, PMEMM, PMMOUSE, PMDFS3, PICOMEM, etc.
+#                  #   fetched from github.com/FreddyVRetro/ISA-PicoMEM (with its license)
+# mTCP (open tools)# GPL-3.0 — dhcp/ping/ftp/htget/ircjr/telnet/...  brutman.com/mTCP
+#                  #   fetch the official archive; do NOT bundle the closed-source
+#                  #   netdrive.* / httpserv.exe (those are NOT under mTCP's GPL).
+
+
+# ---------------------------------------------------------------------
+# USER-SUPPLIED proprietary artifacts — you must already own the rights.
+# NOT provided, NOT mirrored, NOT linked-for-download by this project.
+# ---------------------------------------------------------------------
+# MS-DOS 6.22      # Microsoft, proprietary. OPTIONAL alternative to FreeDOS.
+#                  #   Only if you own a valid license; place your own copy in a
+#                  #   local (git-ignored) dos-supplied/ dir. Not redistributed here.
+# DOOM (full/registered: doom.wad, doom2.wad)
+#                  # id Software, proprietary. You must own it. Not provided.
+# DOOM shareware (doom1.wad)
+#                  # Freely distributable ONLY under id's shareware license, for the
+#                  #   demo. Obtain from an official/legitimate shareware source; this
+#                  #   project does not commit or mirror any WAD.
+# Compaq/HP SETUP/INSPECT/DIAG utilities
+#                  # HP (ex-Compaq), proprietary firmware tools. User-obtained only.
+
+
+# ---------------------------------------------------------------------
+# Optional external tools  (only if you have the rights to the content)
+# ---------------------------------------------------------------------
+# yt-dlp           # The Unlicense (the tool is free). NOTE: downloading YouTube
+#                  #   content may breach YouTube's Terms of Service unless you have
+#                  #   rights to it (your own uploads, Creative Commons, or explicit
+#                  #   permission). Use ONLY on content you are allowed to download.
+#                  #   Install separately:  pip install yt-dlp   (kept out of the
+#                  #   active list so this file never implies "go download videos").
+# ffmpeg           # LGPL/GPL depending on build — preview/transcode helper.

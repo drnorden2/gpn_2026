@@ -1,0 +1,194 @@
+diff --git a/src/audio/mixer.cpp b/src/audio/mixer.cpp
+index 0db0e6187..13d29188e 100644
+--- a/src/audio/mixer.cpp
++++ b/src/audio/mixer.cpp
+@@ -31,6 +31,7 @@
+ #include "hardware/audio/ps1audio.h"
+ #include "hardware/audio/soundblaster.h"
+ #include "hardware/audio/tandy_sound.h"
++#include "hardware/boxaudio/box_audio.h"
+ #include "hardware/memory.h"
+ #include "hardware/pic.h"
+ #include "hardware/timer.h"
+@@ -2528,6 +2529,20 @@ static void mix_samples(const int frames_requested)
+ 		mixer.capture_queue.NonblockingBulkEnqueue(mixer.capture_buffer);
+ 	}
+ 
++	// Hand the fully-mixed master output to the box-audio streamer before
++	// it is normalized to [-1, 1]. At this point the samples are in int16
++	// range (+/-32768) and reflect every sound source already mixed and
++	// resampled to mixer.sample_rate_hz. The call is cheap and only does
++	// work when streaming is enabled and a client is connected; all network
++	// I/O happens on the streamer's own thread. AudioFrame is two contiguous
++	// floats, so the buffer is interleaved L/R floats.
++	if (BOXAUDIO_IsEnabled() && !mixer.output_buffer.empty()) {
++		BOXAUDIO_SubmitMaster(
++		        reinterpret_cast<const float*>(mixer.output_buffer.data()),
++		        check_cast<int>(mixer.output_buffer.size()),
++		        mixer.sample_rate_hz.load(std::memory_order_relaxed));
++	}
++
+ 	// Normalize the final output before sending to SDL
+ 	for (auto& frame : mixer.output_buffer) {
+ 		frame.left  = normalize_sample(frame.left);
+diff --git a/src/dos/cdrom_image.cpp b/src/dos/cdrom_image.cpp
+index 34a069fef..7b14fb7c2 100644
+--- a/src/dos/cdrom_image.cpp
++++ b/src/dos/cdrom_image.cpp
+@@ -32,6 +32,24 @@
+ #include "utils/math_utils.h"
+ #include "utils/string_utils.h"
+ 
++// libc++ in Xcode 15.x (_LIBCPP_VERSION 16xxxx) ships no
++// std::hash<std::filesystem::path> specialisation in C++23 mode, even though
++// C++17 mandates it. That breaks the std::unordered_map<std_fs::path, ...>
++// below. Provide the standard-mandated specialisation until the toolchain
++// ships it; guarded so a newer libc++ that has it won't conflict.
++#if defined(_LIBCPP_VERSION) && _LIBCPP_VERSION < 200000
++#include <filesystem>
++namespace std {
++template <>
++struct hash<std::filesystem::path> {
++	size_t operator()(const std::filesystem::path& p) const noexcept
++	{
++		return std::filesystem::hash_value(p);
++	}
++};
++} // namespace std
++#endif
++
+ // String maximums, local to this file
+ #define MAX_LINE_LENGTH 512
+ #define MAX_FILENAME_LENGTH 256
+diff --git a/src/dosbox.cpp b/src/dosbox.cpp
+index 22c465542..2257776a9 100644
+--- a/src/dosbox.cpp
++++ b/src/dosbox.cpp
+@@ -43,6 +43,9 @@
+ #include "hardware/audio/pcspeaker.h"
+ #include "hardware/audio/soundblaster.h"
+ #include "hardware/audio/speaker.h"
++#include "hardware/boxaudio/box_audio.h"
++#include "hardware/boxkeys/box_keys.h"
++#include "hardware/boxstream/box_stream.h"
+ #include "hardware/cmos.h"
+ #include "hardware/dma.h"
+ #include "hardware/input/joystick.h"
+@@ -1098,6 +1101,9 @@ void DOSBOX_InitModuleConfigsAndMessages()
+ 
+ 	ETHERNET_AddConfigSection(control);
+ 	WEBSERVER_AddConfigSection(control);
++	BOXSTREAM_AddConfigSection(control);
++	BOXAUDIO_AddConfigSection(control);
++	BOXKEYS_AddConfigSection(control);
+ 
+ 	control->AddAutoexecSection();
+ 
+@@ -1164,12 +1170,18 @@ void DOSBOX_InitModules()
+ 	VIRTUALBOX_Init();
+ 	VMWARE_Init();
+ 	WEBSERVER_Init();
++	BOXSTREAM_Init();
++	BOXAUDIO_Init();
++	BOXKEYS_Init();
+ 
+ 	AUTOEXEC_Init();
+ }
+ 
+ void DOSBOX_DestroyModules()
+ {
++	BOXKEYS_Destroy();
++	BOXAUDIO_Destroy();
++	BOXSTREAM_Destroy();
+ 	WEBSERVER_Destroy();
+ 	VMWARE_Destroy();
+ 	VIRTUALBOX_Destroy();
+diff --git a/src/gui/render/render.cpp b/src/gui/render/render.cpp
+index 774b5c1c9..51382f22b 100644
+--- a/src/gui/render/render.cpp
++++ b/src/gui/render/render.cpp
+@@ -21,7 +21,10 @@
+ #include "gui/mapper.h"
+ #include "gui/render/render.h"
+ #include "gui/render/render_backend.h"
++#include "hardware/boxstream/box_stream.h"
++#include "hardware/memory.h"
+ #include "hardware/video/vga.h"
++#include "misc/rendered_image.h"
+ #include "misc/notifications.h"
+ #include "misc/support.h"
+ #include "misc/video.h"
+@@ -360,6 +363,43 @@ void RENDER_EndUpdate([[maybe_unused]] bool abort)
+ 		handle_capture_frame();
+ 	}
+ 
++	// Hand each newly-presented frame to the mode-aware box streamer. In a
++	// GRAPHICS mode we submit the rasterised page (downsampled to a box page
++	// on the worker); in a TEXT mode we read the guest's REAL char+attr cells
++	// straight from the emulated B800 text page (NOT the rasterised pixels) so
++	// colours and box-drawing characters survive faithfully. The receiver keys
++	// off the kind changing to swap its font table. The copy is cheap; all
++	// encoding/network I/O happen on the streamer's own thread.
++	if (BOXSTREAM_IsEnabled() && render.updating_frame) {
++		if (render.src.video_mode.is_graphics_mode) {
++			RenderedImage image = {};
++
++			image.params     = render.src;
++			image.pitch      = render.scale.cache_pitch;
++			image.image_data = reinterpret_cast<uint8_t*>(
++			        render.scale.cache.data());
++			image.palette = render.palette.rgb;
++
++			BOXSTREAM_SubmitFrame(image);
++		} else {
++			// Read the visible 80x25 char+attr page from emulated
++			// memory. The BIOS Data Area gives the active page byte
++			// offset (0040:004E) and the colour text segment is
++			// B800. We always ship a standard 80x25 = 4000-byte page
++			// (the receiver's fixed text payload); guests using more
++			// columns/rows just get the first 80x25 window, which is
++			// the part the box receiver can show.
++			constexpr int Cols  = 80;
++			constexpr int Rows  = 25;
++			constexpr int Bytes = Cols * Rows * 2; // 4000
++			const uint16_t start = mem_readw(0x44E); // CURRENT_START
++			const PhysPt base    = 0xB8000 + start;
++			uint8_t page[Bytes]  = {};
++			MEM_BlockRead(base, page, Bytes);
++			BOXSTREAM_SubmitText(page, Bytes);
++		}
++	}
++
+ 	// Only deinterlace the output if the frame has changed
+ 	if (is_deinterlacing() && render.updating_frame) {
+ 		deinterlace_rendered_output();
+diff --git a/src/gui/render/shader_manager.cpp b/src/gui/render/shader_manager.cpp
+index 313401a3d..4480539dc 100644
+--- a/src/gui/render/shader_manager.cpp
++++ b/src/gui/render/shader_manager.cpp
+@@ -6,6 +6,7 @@
+ #include <algorithm>
+ #include <cassert>
+ #include <fstream>
++#include <sstream>
+ #include <unordered_map>
+ 
+ #include <SDL.h>
+diff --git a/src/hardware/CMakeLists.txt b/src/hardware/CMakeLists.txt
+index 8bce78ff0..eb831f8ae 100644
+--- a/src/hardware/CMakeLists.txt
++++ b/src/hardware/CMakeLists.txt
+@@ -35,6 +35,13 @@ target_sources(dosboxcommon PRIVATE
+   input/mouseif_ps2_bios.cpp
+   input/mouseif_virtual_machines.cpp
+ 
++  boxaudio/box_audio.cpp
++
++  boxkeys/box_keys.cpp
++
++  boxstream/box_encode.cpp
++  boxstream/box_stream.cpp
++
+   network/ipx.cpp
+   network/ipxserver.cpp
+   network/ne2000.cpp

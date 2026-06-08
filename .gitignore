@@ -1,0 +1,164 @@
+# ============================================================
+# PROPRIETARY — NEVER COMMIT
+# ============================================================
+
+# MS-DOS 6.22 (Microsoft, proprietary)
+picomem/dos/
+picomem/src/
+picomem/images/
+
+# Compaq firmware and diagnostic tools (Compaq/HP proprietary)
+compaq-setup/tools/
+compaq-setup/images/
+
+# DOOM shareware WAD (id Software — user-supplied)
+virtvga/demo/doom1.wad
+virtvga/demo/*.wad
+virtvga/demo/*.WAD
+virtvga/doom-wireframe/dos/doom1.wad
+virtvga/doom-wireframe/wad/
+
+# UNISOUND (JazeFox — get from https://github.com/JazeFox/Unisound)
+UNISOUND*.zip
+UNISOUND*.ZIP
+
+# ============================================================
+# THIRD-PARTY TOOLS (from other repositories — not ours)
+# ============================================================
+
+# PicoMEM DOS drivers (GPL-2.0, FreddyVRetro — get from github.com/FreddyVRetro/ISA-PicoMEM)
+picomem/drivers/*.COM
+picomem/drivers/*.EXE
+picomem/drivers/*.SYS
+
+# mTCP network tools (GPL-3.0, Brutman — get from brutmanlabs.org/mTCP)
+picomem/drivers/mtcp/
+
+# Pre-populated demo on the PicoMEM image (copy of our players + movie)
+picomem/demo/
+
+# ============================================================
+# COMPILED DOS BINARIES (rebuild with build-all.sh / Docker)
+# ============================================================
+
+# Our compiled DOS clients (virtvga/dos/) — rebuild with ./build-all.sh
+virtvga/dos/root/
+
+# mTCP source tree (GPL-3.0, Michael Brutman — get from brutmanlabs.org/mTCP)
+# Required by build scripts; place the mTCP-src_*.zip extract here as:
+#   virtvga/dos/mtcp/mTCP-src_YYYY-MM-DD/
+virtvga/dos/mtcp/
+
+# DOS/32A extender (third-party)
+virtvga/demo/DOS32A.*
+virtvga/doom-wireframe/dos/DOS32A.*
+
+# FastDoom compiled binaries (GPL-2.0 — rebuild from submodule via Dockerfile)
+virtvga/demo/FDOOM*.EXE
+virtvga/demo/FDOOM*.exe
+virtvga/doom-wireframe/dos/FDOOM*.EXE
+virtvga/doom-wireframe/dos/FDOOM*.exe
+
+# bridge/agent .COM files (our ASM source is committed; rebuild with nasm)
+bridge/agent/*.COM
+bridge/agent/*.com
+
+# demo compiled players (rebuild with Docker/OpenWatcom)
+demo/dosroot/*.EXE
+demo/dosroot/*.exe
+
+# SOUNDCHK test binary
+virtvga/dos/SOUNDCHK.EXE
+virtvga/dos/SOUNDCHK.exe
+
+# Test tone (compiled from virtvga/boxaudio/tests/tone.asm)
+virtvga/boxaudio/tests/TONE.COM
+virtvga/boxaudio/tests/TONE.com
+
+# Compiled mode-cycle test (virtvga/demo/modecycle.c)
+virtvga/demo/MODECYC.EXE
+virtvga/demo/MODECYC.exe
+
+# Compiled render utility (demo/dosroot/render.asm)
+demo/dosroot/RENDER.COM
+demo/dosroot/RENDER.com
+
+# Internal development notes (not for public distribution)
+DEVELOPMENT.md
+
+# ============================================================
+# LARGE GENERATED / REBUILDABLE CONTENT
+# ============================================================
+
+# DOSBox-staging build tree (722 MB) — reproduced by virtvga/build.sh
+virtvga/build/
+
+# Movie frames, encoded clips, and generated previews
+demo/source_frames/
+# DOOM gameplay footage frames + clips (copyrighted game content)
+demo/doom/
+demo/dosroot/*.BIN
+demo/dosroot/*.SHD
+demo/dosroot/*.MON
+demo/dosroot/*.CAP
+demo/dosroot/*.bin
+demo/build/
+showcase/build/
+build/
+
+# Imagenette benchmark dataset and derived renders
+demo/bench/cache/
+demo/bench/images/
+demo/bench/rendered/
+demo/bench/build/
+demo/bench/roto_gallery/
+
+# ============================================================
+# RUNTIME / TEMP FILES
+# ============================================================
+
+# DOSBox demo session state
+virtvga/demo/doom1.wad
+virtvga/demo/*.DSG
+virtvga/demo/OUT.TXT
+demo/dosroot/RESULT.TXT
+virtvga/demo/6400
+virtvga/demo/FULL
+virtvga/demo/SILENT
+
+# Build artefacts and logs
+*.err
+virtvga/boxkeys/tests/RESULT.TXT
+virtvga/doom-wireframe/dos/TRACE.LOG
+
+# ============================================================
+# CREDENTIALS — NEVER COMMIT
+# ============================================================
+
+# WiFi credentials (SSID + password for the PicoMEM Pico W)
+WIFI.TXT
+wifi.txt
+WIFI.txt
+**/WIFI.TXT
+**/wifi.txt
+
+# FTP password files
+picomem/drivers/mtcp/samples/ftppass.txt
+compaq-share/
+~/compaq-share/
+
+# ============================================================
+# COMMON PATTERNS
+# ============================================================
+
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.DS_Store
+*.obj
+*.o
+*.map
+*.sym
+*.bak
+.apikey

@@ -1,0 +1,4034 @@
+diff --git a/FASTDOOM/Makefile.gnu b/FASTDOOM/Makefile.gnu
+index e8a1c2f..86c298b 100644
+--- a/FASTDOOM/Makefile.gnu
++++ b/FASTDOOM/Makefile.gnu
+@@ -66,6 +66,7 @@ GLOBOBJS = \
+  cga512.obj \
+  i_text.obj \
+  i_mda.obj \
++ i_cpq.obj \
+  i_vgay.obj \
+  i_vgayh.obj \
+  i_vgax.obj \
+@@ -184,6 +185,10 @@ GLOBOBJS = \
+  p_saveg.obj \
+  p_tick.obj \
+  p_user.obj \
++ bot_brain.obj \
++ bot_remote.obj \
++ shim_a.obj \
++ shim_b.obj \
+  r_bsp.obj \
+  r_data.obj \
+  r_draw.obj \
+diff --git a/FASTDOOM/am_map.c b/FASTDOOM/am_map.c
+index 1bc2c99..a8d73c1 100644
+--- a/FASTDOOM/am_map.c
++++ b/FASTDOOM/am_map.c
+@@ -553,15 +553,15 @@ byte AM_Responder(void)
+ 		case AM_FOLLOWKEY:
+ 			followplayer = !followplayer;
+ 			f_oldloc.x = MAXINT;
+-			players.message = followplayer ? AMSTR_FOLLOWON : AMSTR_FOLLOWOFF;
++			players[consoleplayer].message = followplayer ? AMSTR_FOLLOWON : AMSTR_FOLLOWOFF;
+ 			break;
+ 		case AM_TRANSPARENTMAP:
+ 			if (automapRT && (screenSize >= 7)) 
+ 			{
+ 				transparentmap = !transparentmap;
+-				players.message = transparentmap ? AMSTR_TRANSON : AMSTR_TRANSOFF;
++				players[consoleplayer].message = transparentmap ? AMSTR_TRANSON : AMSTR_TRANSOFF;
+ 			} else {
+-				players.message = "TRANSPARENT AUTOMAP NOT AVAILABLE";
++				players[consoleplayer].message = "TRANSPARENT AUTOMAP NOT AVAILABLE";
+ 			}
+ 			break;
+ 		default:
+@@ -1070,7 +1070,7 @@ void AM_drawWalls(void)
+ 				}
+ 			}
+ 		}
+-		else if (players.powers[pw_allmap])
++		else if (players[consoleplayer].powers[pw_allmap])
+ 		{
+ 			if (!(lines[i].flags & ML_DONTDRAW))
+ 				AM_drawMline(&l, GRAYS + 3);
+diff --git a/FASTDOOM/d_main.c b/FASTDOOM/d_main.c
+index 697ed4e..21ee603 100644
+--- a/FASTDOOM/d_main.c
++++ b/FASTDOOM/d_main.c
+@@ -100,6 +100,8 @@ unsigned int limitram; // checkparm of -limitram
+ unsigned int freeram;  // checkparm of -freeram
+ 
+ boolean flatSky;
++boolean wireframe = 1; // default ON; disable with -textures
++boolean graycolumns = 0; // -gray: fill each column with one shaded gray
+ int invisibleRender;
+ int visplaneRender;
+ int wallRender;
+@@ -278,6 +280,7 @@ void D_Display(void)
+     boolean redrawsbar;
+ 
+ 
++
+     // change the view size if needed
+     if (setsizeneeded)
+     {
+@@ -336,7 +339,9 @@ void D_Display(void)
+         if (!automapactive || (automapactive && !fullscreen))
+         {
+             redrawsbar = wipe || (viewheight != SCREENHEIGHT && fullscreen); // just put away the help screen
++#if !defined(MODE_CPQ)
+             ST_Drawer(screenblocks, redrawsbar);
++#endif
+         }
+ #endif
+ 
+@@ -371,14 +376,12 @@ void D_Display(void)
+ #endif
+ 
+     // draw the view directly
+-
+     if (gamestate == GS_LEVEL && gametic)
+     {
+ #if defined(MODE_X) || defined(MODE_Y) || defined(MODE_Y_HALF) || defined(USE_BACKBUFFER) || defined(MODE_VBE2_DIRECT)
+         if (!automapactive)
+ #endif
+             R_RenderPlayerView();
+-
+         HU_Drawer();
+ #if defined(USE_BACKBUFFER)
+         updatestate |= I_FULLVIEW;
+@@ -719,7 +722,7 @@ void D_DoAdvanceDemo(void)
+     if (benchmark)
+         return;
+ 
+-    players.playerstate = PST_LIVE; // not reborn
++    players[consoleplayer].playerstate = PST_LIVE; // not reborn
+     advancedemo = 0;
+     usergame = 0; // no save / end game here
+     paused = 0;
+@@ -1483,6 +1486,30 @@ void D_DoomMain(void)
+ 
+     respawnparm = M_CheckParm("-respawn");
+     fastparm = M_CheckParm("-fast");
++    deathmatch = (M_CheckParm("-deathmatch") != 0);
++
++    // -net N : configure N peers in the session (1 human at slot 0,
++    // N-1 brains at slots 1..N-1). Capped at MAXPLAYERS. Phase C marks
++    // each slot playeringame; Phase D fills their ticcmds via Shim A.
++    {
++        int np = M_CheckParm("-net");
++        if (np && np < myargc - 1)
++        {
++            int n = atoi(myargv[np + 1]);
++            int i;
++            if (n < 1) n = 1;
++            if (n > MAXPLAYERS) n = MAXPLAYERS;
++            numplayers = n;
++            for (i = 0; i < n; i++)
++                playeringame[i] = true;
++            for (i = n; i < MAXPLAYERS; i++)
++                playeringame[i] = false;
++            netgame = (n > 1);
++            doomcom_data.numplayers = n;
++            doomcom_data.consoleplayer = consoleplayer;
++            doomcom_data.ticdup = 1;
++        }
++    }
+ 
+     forceHighDetail = M_CheckParm("-high");
+     forceLowDetail = M_CheckParm("-low");
+@@ -1728,6 +1755,23 @@ void D_DoomMain(void)
+     M_CheckParmDisable("-defSprite", &spriteRender);
+     M_CheckParmDisable("-defPSprite", &pspriteRender);
+     M_CheckParmDisable("-defSky", &flatSky);
++    M_CheckParmDisable("-textures", (int *)&wireframe);
++    M_CheckParmOptional("-gray", (int *)&graycolumns);
++    // -remote: route bot_brain through COM1 to the host-side t4 emulator
++    // bridge. Same wire format as bench/brain_via_t4.py.
++    {
++        extern int bot_remote_enabled;
++        M_CheckParmOptional("-remote", &bot_remote_enabled);
++        if (bot_remote_enabled)
++        {
++            extern void bot_remote_init(void);
++            bot_remote_init();
++        }
++    }
++    if (graycolumns)
++        wireframe = 0; // -gray takes priority; uses its own column draw
++    if (wireframe || graycolumns)
++        flatSky = 1;
+     M_CheckParmDisable("-defInv", &invisibleRender);
+     M_CheckParmDisable("-far", &nearSprites);
+     M_CheckParmDisable("-stereo", &monoSound);
+@@ -1737,7 +1781,7 @@ void D_DoomMain(void)
+     M_CheckParmDisable("-capped", &uncappedFPS);
+     M_CheckParmDisable("-nofps", &showFPS);
+ 
+-#if defined(MODE_T8025) || defined(MODE_T8050) || defined(MODE_T8043) || defined(MODE_T4025) || defined(MODE_T4050) || defined(MODE_MDA) || defined(MODE_COLOR_MDA)
++#if defined(MODE_T8025) || defined(MODE_T8050) || defined(MODE_T8043) || defined(MODE_T4025) || defined(MODE_T4050) || defined(MODE_MDA) || defined(MODE_COLOR_MDA) || defined(MODE_CPQ)
+     noMelt = 1;
+ #endif
+ 
+@@ -1848,5 +1892,5 @@ void D_SetupInterpolation(void)
+         thing->prevangle = thing->angle;
+       }
+     }
+-    players.prevviewz = players.viewz;
++    players[consoleplayer].prevviewz = players[consoleplayer].viewz;
+ }
+diff --git a/FASTDOOM/d_net.c b/FASTDOOM/d_net.c
+index 38e3c07..661dc41 100644
+--- a/FASTDOOM/d_net.c
++++ b/FASTDOOM/d_net.c
+@@ -17,6 +17,8 @@
+ //	all OS independend parts.
+ //
+ 
++#include <string.h>
++
+ #include "m_menu.h"
+ #include "i_system.h"
+ #include "g_game.h"
+@@ -26,6 +28,8 @@
+ #include "doomstat.h"
+ #include "d_main.h"
+ #include "options.h"
++#include "shim_a.h"
++#include "shim_b.h"
+ 
+ //
+ // NETWORKING
+@@ -37,8 +41,30 @@
+ 
+ ticcmd_t localcmds[BACKUPTICS];
+ 
++// Per-slot ticcmd ring. consoleplayer's slot is filled from localcmds
++// each tic via NetUpdate. Non-self slots are filled by I_NetCmd (zero
++// in Phase C; Shim A in Phase D).
++ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
++
++doomcom_t doomcom_data;
++doomcom_t *doomcom = &doomcom_data;
++
+ int maketic = 0;
+ 
++//
++// I_NetCmd — Phase D: route through Shim A.
++//
++// Vanilla DOOM's I_NetCmd was the IPX driver's send/get entrypoint.
++// In our setup, Shim A is the driver: it drains whatever bot brains
++// pushed since the last fill into netcmds[][]. Slots without pushed
++// cmds get zero (Phase C semantics preserved). When a future layer
++// wants to swap drivers (real IPX, serial, etc.) only Shim A changes.
++//
++void I_NetCmd(void)
++{
++    shim_a_fill(maketic & (BACKUPTICS - 1));
++}
++
+ void D_ProcessEvents(void);
+ void G_BuildTiccmd(ticcmd_t *cmd);
+ void D_DoAdvanceDemo(void);
+@@ -81,12 +107,22 @@ void NetUpdate(void)
+ 	// build new ticcmds for console player
+ 	for (i = 0; i < newtics; i++)
+ 	{
++		int buf;
+ 		I_StartTic();
+ 		D_ProcessEvents();
+ 		if (maketic - gametic >= BACKUPTICS / 2 - 1)
+ 			break; // can't hold any more
+ 
+-		G_BuildTiccmd(&localcmds[maketic & (BACKUPTICS-1)]);
++		buf = maketic & (BACKUPTICS - 1);
++		G_BuildTiccmd(&localcmds[buf]);
++		// Mirror local cmd into the consoleplayer's netcmd slot so the
++		// per-tic dispatch in G_Ticker can read uniformly from netcmds[].
++		netcmds[consoleplayer][buf] = localcmds[buf];
++		// Phase E: drive the brains FIRST so they get a chance to push
++		// a ticcmd into Shim A's mailbox before I_NetCmd drains it
++		// into netcmds[]. Order matters — Shim A reads what brain wrote.
++		shim_b_tick();
++		I_NetCmd();
+ 		maketic++;
+ 	}
+ }
+diff --git a/FASTDOOM/d_net.h b/FASTDOOM/d_net.h
+index 27e2c52..0cc325b 100644
+--- a/FASTDOOM/d_net.h
++++ b/FASTDOOM/d_net.h
+@@ -44,7 +44,35 @@ typedef struct
+ 
+ } doomdata_t;
+ 
+-// Create any new ticcmds and broadcast to other players.
++//
++// Minimal doomcom (vanilla DOOM kept far more — game, drone, ticdup,
++// extratics, addr fields). Phase C only needs the engine to know how
++// many players to iterate and where to read their per-tic commands.
++// Phase D's Shim A fills in I_NetCmd-style transport mediation.
++//
++typedef struct
++{
++    int numplayers;
++    int consoleplayer;
++    int extratics; // unused in Phase C; kept for vanilla call shape
++    int ticdup;    // unused; we always run at 1
++} doomcom_t;
++
++extern doomcom_t doomcom_data;
++extern doomcom_t *doomcom;
++
++// Per-slot ring of ticcmds. netcmds[i][maketic & (BACKUPTICS-1)] is the
++// next command to apply to player i. Phase C's I_NetCmd stub fills
++// non-self slots with zeros so they stand still. Phase D's Shim A
++// fills them from the bot brain.
++extern ticcmd_t netcmds[MAXPLAYERS][BACKUPTICS];
++
++// Stub for Phase C: zero-fills netcmds[i][maketic] for every non-self
++// playeringame slot. Real driver-style transport mediation lives in
++// Shim A (Phase D).
++void I_NetCmd(void);
++
++// Create any new ticcmds and broadcast to other players[consoleplayer].
+ void NetUpdate(void);
+ 
+ //? how many ticks to run?
+diff --git a/FASTDOOM/d_player.h b/FASTDOOM/d_player.h
+index 3c0eda4..6ac42a5 100644
+--- a/FASTDOOM/d_player.h
++++ b/FASTDOOM/d_player.h
+@@ -91,7 +91,10 @@ typedef struct player_s
+     boolean cards[NUMCARDS];
+     boolean backpack;
+ 
+-    // Frags, kills of other players.
++    // Frags, kills of other players. Indexed by victim player slot;
++    // bumped in P_DamageMobj when source and target are both players.
++    short frags[MAXPLAYERS];
++
+     weapontype_t readyweapon;
+ 
+     // Is wp_nochange if not changing.
+@@ -124,6 +127,14 @@ typedef struct player_s
+     int damagecount;
+     int bonuscount;
+ 
++    // Phase F: drained by Shim B each tic; tells the brain how much
++    // damage was taken since its last decision call.
++    int recent_damage;
++    // Phase F: leveltime of the most recent BT_ATTACK press. Shim B
++    // uses this for hearing — other players hear gunshots even with
++    // no line-of-sight.
++    int last_fire_tic;
++
+     // Who did damage (NULL for floors/ceilings).
+     mobj_t *attacker;
+ 
+diff --git a/FASTDOOM/doomdef.h b/FASTDOOM/doomdef.h
+index 49de3eb..33fed39 100644
+--- a/FASTDOOM/doomdef.h
++++ b/FASTDOOM/doomdef.h
+@@ -61,7 +61,17 @@ typedef enum
+ #define SCREENHEIGHT 200
+ #endif // !defined(SCREENWIDTH) || !defined(SCREENHEIGHT)
+ 
+-#if SCREENWIDTH == 320 && SCREENHEIGHT == 100
++#if SCREENWIDTH == 160 && SCREENHEIGHT == 100
++#define MulScreenWidth(x) Mul160(x)
++#define MulScreenWidthHalf(x) Mul80(x)
++#define MulScreenWidthQuarter(x) Mul40(x)
++#define MulScreenWidthEighth(x) Mul20(x)
++#define PIXEL_SCALING 1
++#define PIXEL_SCALING_V 1
++#define PIXEL_SCALING_H 1
++#define ASPECTRATIO16x10
++
++#elif SCREENWIDTH == 320 && SCREENHEIGHT == 100
+ #define MulScreenWidth(x) Mul320(x)
+ #define MulScreenWidthHalf(x) Mul160(x)
+ #define MulScreenWidthQuarter(x) Mul80(x)
+@@ -172,7 +182,7 @@ typedef enum
+ #define SCALED_SCREENWIDTH (SCREENWIDTH / PIXEL_SCALING_H)
+ #define SCALED_SCREENHEIGHT (SCREENHEIGHT / PIXEL_SCALING_V)
+ 
+-#if defined(MODE_Y_HALF)
++#if defined(MODE_Y_HALF) || defined(MODE_CPQ)
+     #define SBARHEIGHT (32 / 2)
+ #else
+     #define SBARHEIGHT (32 * PIXEL_SCALING_V)
+@@ -206,6 +216,10 @@ typedef enum
+ // The maximum number of players, multiplayer/networking.
+ #define MAXPLAYERS 4
+ 
++// Cap on deathmatch start things parsed per map (mapthing type 11).
++// Vanilla DOOM used 10; we follow that.
++#define MAX_DEATHMATCH_STARTS 10
++
+ // State updates, number of tics / second.
+ #define TICRATE 35
+ 
+diff --git a/FASTDOOM/doomstat.h b/FASTDOOM/doomstat.h
+index 9a34c67..5fc3bab 100644
+--- a/FASTDOOM/doomstat.h
++++ b/FASTDOOM/doomstat.h
+@@ -43,6 +43,8 @@ extern boolean respawnparm; // checkparm of -respawn
+ extern boolean fastparm;    // checkparm of -fast
+ 
+ extern boolean flatSky;
++extern boolean wireframe;
++extern boolean graycolumns;
+ extern int invisibleRender;
+ extern int visplaneRender;
+ extern int wallRender;
+@@ -239,8 +241,17 @@ extern gamestate_t gamestate;
+ extern int gametic;
+ 
+ // Bookkeeping on players - state.
+-extern player_t players;
++extern player_t players[MAXPLAYERS];
+ extern mobj_t *players_mo;
++extern int consoleplayer;
++extern int displayplayer;
++extern int numplayers;
++extern boolean playeringame[MAXPLAYERS];
++extern boolean netgame;
++
++// Deathmatch start things, collected during P_LoadThings.
++extern mapthing_t deathmatchstarts[MAX_DEATHMATCH_STARTS];
++extern mapthing_t *deathmatch_p;
+ 
+ // Intermission stats.
+ // Parameters for world map / intermission.
+diff --git a/FASTDOOM/f_finale.c b/FASTDOOM/f_finale.c
+index d39ea9b..3ff9a85 100644
+--- a/FASTDOOM/f_finale.c
++++ b/FASTDOOM/f_finale.c
+@@ -250,7 +250,7 @@ void F_Ticker(void)
+ 	if ((gamemode == commercial) && (finalecount > 35))
+ 	{
+ 		// go on to the next level
+-		if (players.cmd.buttons)
++		if (players[consoleplayer].cmd.buttons)
+ 		{
+ 			if (gamemap == 30)
+ 				F_StartCast();
+@@ -271,7 +271,7 @@ void F_Ticker(void)
+ 	if (gamemode == commercial)
+ 		return;
+ 
+-	if (!finalestage && ((finalecount > strlen(finaletext) * TEXTSPEED + TEXTWAIT) || ((finalecount > 35) && players.cmd.buttons)))
++	if (!finalestage && ((finalecount > strlen(finaletext) * TEXTSPEED + TEXTWAIT) || ((finalecount > 35) && players[consoleplayer].cmd.buttons)))
+ 	{
+ 		finalecount = 0;
+ 		finalestage = 1;
+diff --git a/FASTDOOM/fdoom.lnk b/FASTDOOM/fdoom.lnk
+index bd6c4d7..1c61f46 100644
+--- a/FASTDOOM/fdoom.lnk
++++ b/FASTDOOM/fdoom.lnk
+@@ -81,6 +81,7 @@ file i_cga512.obj
+ file cga512.obj
+ file i_text.obj
+ file i_mda.obj
++file i_cpq.obj
+ file i_vgay.obj
+ file i_vgayh.obj
+ file i_vgax.obj
+@@ -116,6 +117,10 @@ file p_telept.obj
+ file p_saveg.obj
+ file p_tick.obj
+ file p_user.obj
++file bot_brain.obj
++file bot_remote.obj
++file shim_a.obj
++file shim_b.obj
+ file r_bsp.obj
+ file r_data.obj
+ file r_draw.obj
+diff --git a/FASTDOOM/fpummx.asm b/FASTDOOM/fpummx.asm
+index 0f39881..2e93401 100644
+--- a/FASTDOOM/fpummx.asm
++++ b/FASTDOOM/fpummx.asm
+@@ -60,7 +60,7 @@ CODE_SYM_DEF GetCPUID
+     pop eax                 ;put them back into EAX
+     cmp eax, ebx
+     jz nocpuid
+-    mov [_hasCPUID],1
++    mov dword [_hasCPUID],1
+ nocpuid:
+     ret
+ 
+diff --git a/FASTDOOM/g_game.c b/FASTDOOM/g_game.c
+index 4502ef5..0cfcc3b 100644
+--- a/FASTDOOM/g_game.c
++++ b/FASTDOOM/g_game.c
+@@ -76,7 +76,7 @@
+ void G_CheckDemoStatus(void);
+ void G_ReadDemoTiccmd(ticcmd_t *cmd);
+ void G_WriteDemoTiccmd(ticcmd_t *cmd);
+-void G_PlayerReborn();
++void G_PlayerReborn(int playernum);
+ void G_InitNew(skill_t skill, int episode, int map);
+ 
+ void G_DoLoadLevel(void);
+@@ -105,9 +105,25 @@ int starttime;       // for comparative timing purposes
+ 
+ byte viewactive;
+ 
+-player_t players;
++player_t players[MAXPLAYERS];
+ mobj_t *players_mo;
+ 
++// Restored multiplayer globals. Phase A keeps slot 0 active only —
++// consoleplayer == displayplayer == 0, playeringame[0] == true, the
++// rest false. Phase B+ will start filling in the other slots.
++int consoleplayer = 0;
++int displayplayer = 0;
++int numplayers = 1;
++boolean playeringame[MAXPLAYERS] = { true, false, false, false };
++boolean netgame = false;
++boolean deathmatch = false;
++
++// Deathmatch start things collected during P_LoadThings. deathmatch_p
++// points one past the last entry, so (deathmatch_p - deathmatchstarts)
++// is the count. P_DeathMatchSpawnPlayer picks one at random.
++mapthing_t deathmatchstarts[MAX_DEATHMATCH_STARTS];
++mapthing_t *deathmatch_p;
++
+ int gametic;
+ int totalkills, totalitems, totalsecret; // for intermission
+ 
+@@ -367,8 +383,8 @@ void G_DoLoadLevel(void)
+ 
+     gamestate = GS_LEVEL;
+ 
+-    if (players.playerstate == PST_DEAD)
+-        players.playerstate = PST_REBORN;
++    if (players[consoleplayer].playerstate == PST_DEAD)
++        players[consoleplayer].playerstate = PST_REBORN;
+ 
+     P_SetupLevel(gameepisode, gamemap, 0, gameskill);
+     starttime = ticcount;
+@@ -393,7 +409,7 @@ void G_DoLoadLevel(void)
+ 
+ //
+ // G_Responder
+-// Get info needed to make ticcmd_ts for the players.
++// Get info needed to make ticcmd_ts for the players[consoleplayer].
+ //
+ void G_Responder(void)
+ {
+@@ -449,18 +465,113 @@ void G_Responder(void)
+     return;
+ }
+ 
++//
++// P_DeathMatchSpawnPlayer
++//
++// Spawn-or-teleport a player into a random deathmatch start. If the
++// slot already has a mobj (respawn or relocation after the type-1
++// spawn) we teleport it. If not (a non-self slot freshly entering the
++// session) we synthesise a mapthing on the fly and call into
++// P_SpawnPlayerAt. P_TeleportMove may reject a start that's blocked;
++// we retry up to selections times.
++//
++void P_DeathMatchSpawnPlayer(int playernum)
++{
++    int selections;
++    int i, j;
++    mapthing_t *mt;
++    mobj_t *mo;
++
++    selections = (int)(deathmatch_p - deathmatchstarts);
++    if (selections < 1)
++        return; // no DM starts — caller's responsibility
++
++    mo = players[playernum].mo;
++
++    if (mo)
++    {
++        // Existing mobj: teleport.
++        for (j = 0; j < selections; j++)
++        {
++            i = P_Random % selections;
++            mt = &deathmatchstarts[i];
++            if (P_TeleportMove(mo, mt->x << FRACBITS, mt->y << FRACBITS))
++            {
++                mo->angle = ANG45 * (mt->angle / 45);
++                mo->prevangle = mo->angle;
++                return;
++            }
++        }
++        return;
++    }
++
++    // No mobj yet: spawn fresh. Vanilla G_CheckSpot pattern — first try
++    // up to `selections` random starts looking for one nobody else is
++    // standing on; only if every roll collides do we fall back to a
++    // telefrag-stomp. Earlier version stomped on every spawn and killed
++    // the player whenever a bot rolled the same start.
++    players[playernum].playerstate = PST_REBORN;
++    for (j = 0; j < selections; j++)
++    {
++        int p;
++        fixed_t sx, sy;
++        boolean occupied = false;
++        i = P_Random % selections;
++        mt = &deathmatchstarts[i];
++        sx = mt->x << FRACBITS;
++        sy = mt->y << FRACBITS;
++        for (p = 0; p < MAXPLAYERS; p++)
++        {
++            if (p == playernum) continue;
++            if (!playeringame[p]) continue;
++            if (!players[p].mo) continue;
++            if (players[p].mo->x == sx && players[p].mo->y == sy)
++            {
++                occupied = true;
++                break;
++            }
++        }
++        if (occupied) continue;
++        P_SpawnPlayerAt(playernum, mt);
++        return;
++    }
++    // Every start collided. Fall back: pick one, spawn, stomp. Whoever
++    // was standing there eats the telefrag (vanilla behaviour).
++    i = P_Random % selections;
++    mt = &deathmatchstarts[i];
++    P_SpawnPlayerAt(playernum, mt);
++    mo = players[playernum].mo;
++    if (mo)
++        P_TeleportMove(mo, mt->x << FRACBITS, mt->y << FRACBITS);
++}
++
+ //
+ // G_DoReborn
+ //
+ void G_DoReborn(int playernum)
+ {
+-    // reload the level from scratch
+-    gameaction = ga_loadlevel;
++    // Single-player or coop: reload the level from scratch.
++    // Deathmatch: keep the level loaded, just respawn at a fresh
++    // deathmatch start. Phase B handles slot 0 only.
++    if (!deathmatch)
++    {
++        gameaction = ga_loadlevel;
++        return;
++    }
++
++    // Reset player_t to fresh state. Vanilla calls G_PlayerReborn,
++    // which clears health/ammo/weapons. We then teleport the (already
++    // existing) mobj to a DM start. The mobj itself was spawned via
++    // PST_REBORN handling in G_BuildTiccmd path or P_KillMobj; we trust
++    // P_SpawnPlayer to have created it.
++    G_PlayerReborn(playernum);
++    P_DeathMatchSpawnPlayer(playernum);
++    players[playernum].playerstate = PST_LIVE;
+ }
+ 
+ //
+ // G_Ticker
+-// Make ticcmd_ts for the players.
++// Make ticcmd_ts for the players[consoleplayer].
+ //
+ void G_Ticker(void)
+ {
+@@ -469,7 +580,7 @@ void G_Ticker(void)
+     ticcmd_t *cmd;
+ 
+     // do player reborns if needed
+-    if (players.playerstate == PST_REBORN)
++    if (players[consoleplayer].playerstate == PST_REBORN)
+         G_DoReborn(0);
+ 
+     // do things to change the game state
+@@ -519,10 +630,31 @@ void G_Ticker(void)
+     // and build new consistancy check
+     buf = (gametic) & (BACKUPTICS - 1);
+ 
+-    cmd = &players.cmd;
++    // Phase C: dispatch per-slot ticcmds from netcmds[][] into each
++    // active player. Consoleplayer's slot still feeds from localcmds
++    // (NetUpdate also mirrors it into netcmds[consoleplayer] for
++    // consistency). Non-self slots' netcmds are zeroed by I_NetCmd
++    // (Phase C stub) or filled by Shim A (Phase D).
++    for (i = 0; i < MAXPLAYERS; i++)
++    {
++        if (!playeringame[i])
++            continue;
++        if (i == consoleplayer)
++            CopyBytes(&localcmds[buf], &players[i].cmd, sizeof(ticcmd_t));
++        else {
++            CopyBytes(&netcmds[i][buf], &players[i].cmd, sizeof(ticcmd_t));
++            shim_trace_log("G_DISP", i, buf,
++                           players[i].cmd.forwardmove,
++                           players[i].cmd.sidemove,
++                           players[i].cmd.angleturn,
++                           players[i].cmd.buttons,
++                           players[i].mo ? (players[i].mo->x >> 16) : -999,
++                           players[i].mo ? (players[i].mo->y >> 16) : -999,
++                           0);
++        }
++    }
+ 
+-    CopyBytes(&localcmds[buf], cmd, sizeof(ticcmd_t));
+-    // memcpy(cmd, &localcmds[buf], sizeof(ticcmd_t));
++    cmd = &players[consoleplayer].cmd;
+ 
+     if (demoplayback)
+         G_ReadDemoTiccmd(cmd);
+@@ -530,9 +662,9 @@ void G_Ticker(void)
+         G_WriteDemoTiccmd(cmd);
+ 
+     // check for special buttons
+-    if (players.cmd.buttons & BT_SPECIAL)
++    if (players[consoleplayer].cmd.buttons & BT_SPECIAL)
+     {
+-        switch (players.cmd.buttons & BT_SPECIALMASK)
++        switch (players[consoleplayer].cmd.buttons & BT_SPECIALMASK)
+         {
+         case BTS_PAUSE:
+             paused ^= 1;
+@@ -543,7 +675,7 @@ void G_Ticker(void)
+             break;
+ 
+         case BTS_SAVEGAME:
+-            savegameslot = (players.cmd.buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT;
++            savegameslot = (players[consoleplayer].cmd.buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT;
+             gameaction = ga_savegame;
+             break;
+         }
+@@ -583,7 +715,7 @@ void G_PlayerFinishLevel()
+ {
+     player_t *p;
+ 
+-    p = &players;
++    p = &players[consoleplayer];
+ 
+     memset(p->powers, 0, sizeof(p->powers));
+     memset(p->cards, 0, sizeof(p->cards));
+@@ -599,24 +731,28 @@ void G_PlayerFinishLevel()
+ // Called after a player dies
+ // almost everything is cleared and initialized
+ //
+-void G_PlayerReborn()
++void G_PlayerReborn(int playernum)
+ {
+     player_t *p;
+-    int i;
+     int killcount;
+     int itemcount;
+     int secretcount;
++    short frags[MAXPLAYERS];
++
++    p = &players[playernum];
+ 
+-    killcount = players.killcount;
+-    itemcount = players.itemcount;
+-    secretcount = players.secretcount;
++    killcount = p->killcount;
++    itemcount = p->itemcount;
++    secretcount = p->secretcount;
++    // Frags survive death so the scoreboard accumulates across lives.
++    memcpy(frags, p->frags, sizeof(frags));
+ 
+-    p = &players;
+     memset(p, 0, sizeof(*p));
+ 
+-    players.killcount = killcount;
+-    players.itemcount = itemcount;
+-    players.secretcount = secretcount;
++    p->killcount = killcount;
++    p->itemcount = itemcount;
++    p->secretcount = secretcount;
++    memcpy(p->frags, frags, sizeof(frags));
+ 
+     p->usedown = p->attackdown = true; // don't do anything immediately
+     p->playerstate = PST_LIVE;
+@@ -700,11 +836,11 @@ void G_DoCompleted(void)
+             gameaction = ga_victory;
+             return;
+         case 9:
+-            players.didsecret = true;
++            players[consoleplayer].didsecret = true;
+             break;
+         }
+ 
+-    wminfo.didsecret = players.didsecret;
++    wminfo.didsecret = players[consoleplayer].didsecret;
+     wminfo.epsd = gameepisode - 1;
+     wminfo.last = gamemap - 1;
+ 
+@@ -768,9 +904,9 @@ void G_DoCompleted(void)
+         wminfo.partime = Mul175(pars[gameepisode - 1][gamemap - 1]);
+ 
+     wminfo.plyr.in = true;
+-    wminfo.plyr.skills = players.killcount;
+-    wminfo.plyr.sitems = players.itemcount;
+-    wminfo.plyr.ssecret = players.secretcount;
++    wminfo.plyr.skills = players[consoleplayer].killcount;
++    wminfo.plyr.sitems = players[consoleplayer].itemcount;
++    wminfo.plyr.ssecret = players[consoleplayer].secretcount;
+     wminfo.plyr.stime = leveltime;
+ 
+     gamestate = GS_INTERMISSION;
+@@ -790,7 +926,7 @@ void G_WorldDone(void)
+     gameaction = ga_worlddone;
+ 
+     if (secretexit)
+-        players.didsecret = true;
++        players[consoleplayer].didsecret = true;
+ 
+     if (gamemode == commercial)
+     {
+@@ -1072,7 +1208,7 @@ void G_DoSaveGame(void)
+     gameaction = ga_nothing;
+     savedescription[0] = 0;
+ 
+-    players.message = GGSAVED;
++    players[consoleplayer].message = GGSAVED;
+ 
+     Z_Free(savebuffer);
+ 
+@@ -1194,7 +1330,7 @@ void G_InitNew(skill_t skill,
+     }
+ 
+     // force players to be initialized upon first level load
+-    players.playerstate = PST_REBORN;
++    players[consoleplayer].playerstate = PST_REBORN;
+ 
+     usergame = 1; // will be set false if a demo
+     paused = 0;
+diff --git a/FASTDOOM/hu_stuff.c b/FASTDOOM/hu_stuff.c
+index 191b2c7..3c3f570 100644
+--- a/FASTDOOM/hu_stuff.c
++++ b/FASTDOOM/hu_stuff.c
+@@ -260,10 +260,10 @@ void HU_Ticker(void)
+     {
+ 
+         // display message if necessary
+-        if ((players.message && !message_nottobefuckedwith) || (players.message && message_dontfuckwithme))
++        if ((players[consoleplayer].message && !message_nottobefuckedwith) || (players[consoleplayer].message && message_dontfuckwithme))
+         {
+-            HUlib_addMessageToSText(&w_message, 0, players.message);
+-            players.message = 0;
++            HUlib_addMessageToSText(&w_message, 0, players[consoleplayer].message);
++            players[consoleplayer].message = 0;
+             message_on = 1;
+             message_counter = HU_MSGTIMEOUT;
+             message_nottobefuckedwith = message_dontfuckwithme;
+diff --git a/FASTDOOM/i_ibm.c b/FASTDOOM/i_ibm.c
+index 221ea67..4abe0a3 100644
+--- a/FASTDOOM/i_ibm.c
++++ b/FASTDOOM/i_ibm.c
+@@ -136,6 +136,10 @@
+ #include "i_text.h"
+ #endif
+ 
++#if defined(MODE_CPQ)
++#include "i_cpq.h"
++#endif
++
+ #if defined(MODE_VBE2) || defined(MODE_VBE2_DIRECT)
+ #include "i_vesa.h"
+ #endif
+@@ -772,6 +776,10 @@ void I_InitGraphics(void)
+     InColor_InitGraphics();
+ #endif
+ 
++#if defined(MODE_CPQ)
++    CPQ_InitGraphics();
++#endif
++
+ #if defined(MODE_VBE2) || defined(MODE_VBE2_DIRECT)
+     VBE2_InitGraphics();
+ #endif
+diff --git a/FASTDOOM/m_menu.c b/FASTDOOM/m_menu.c
+index 2d6dad2..7ed9910 100644
+--- a/FASTDOOM/m_menu.c
++++ b/FASTDOOM/m_menu.c
+@@ -2433,13 +2433,13 @@ byte M_Responder(void)
+             switch (detailLevel)
+             {
+             case DETAIL_HIGH:
+-                players.message = DETAILHI;
++                players[consoleplayer].message = DETAILHI;
+                 break;
+             case DETAIL_LOW:
+-                players.message = DETAILLO;
++                players[consoleplayer].message = DETAILLO;
+                 break;
+             case DETAIL_POTATO:
+-                players.message = DETAILPO;
++                players[consoleplayer].message = DETAILPO;
+                 break;
+             }
+ 
+@@ -2460,9 +2460,9 @@ byte M_Responder(void)
+             M_ChangeMessages(0);
+ 
+             if (!showMessages)
+-                players.message = MSGOFF;
++                players[consoleplayer].message = MSGOFF;
+             else
+-                players.message = MSGON;
++                players[consoleplayer].message = MSGON;
+ 
+             S_StartSound(NULL, sfx_swtchn);
+             return 1;
+@@ -2485,15 +2485,15 @@ byte M_Responder(void)
+             memset(playergammamsg, 0, sizeof(playergammamsg));
+             sprintf(playergammamsg, "GAMMA %s", gammamsg);
+ 
+-            players.message = playergammamsg;
++            players[consoleplayer].message = playergammamsg;
+ 
+             return 1;
+         case KEY_F12: // Autorun
+             autorun = !autorun;
+             if (autorun)
+-                players.message = AUTORUNON;
++                players[consoleplayer].message = AUTORUNON;
+             else
+-                players.message = AUTORUNOFF;
++                players[consoleplayer].message = AUTORUNOFF;
+             return 1;
+         }
+ 
+diff --git a/FASTDOOM/macros.inc b/FASTDOOM/macros.inc
+index 38e16a3..9faa96c 100644
+--- a/FASTDOOM/macros.inc
++++ b/FASTDOOM/macros.inc
+@@ -80,3 +80,7 @@
+ %ifdef MODE_CGA512
+ %define USE_BACKBUFFER
+ %endif
++
++%ifdef MODE_CPQ
++%define USE_BACKBUFFER
++%endif
+diff --git a/FASTDOOM/makefile b/FASTDOOM/makefile
+index 26fe3d4..8110290 100644
+--- a/FASTDOOM/makefile
++++ b/FASTDOOM/makefile
+@@ -67,6 +67,7 @@ GLOBOBJS = &
+  cga512.obj &
+  i_text.obj &
+  i_mda.obj &
++ i_cpq.obj &
+  i_vgay.obj &
+  i_vgayh.obj &
+  i_vgax.obj &
+@@ -184,6 +185,10 @@ GLOBOBJS = &
+  p_saveg.obj &
+  p_tick.obj &
+  p_user.obj &
++ bot_brain.obj &
++ bot_remote.obj &
++ shim_a.obj &
++ shim_b.obj &
+  r_bsp.obj &
+  r_data.obj &
+  r_draw.obj &
+diff --git a/FASTDOOM/options.h b/FASTDOOM/options.h
+index 3995c7f..64dff89 100644
+--- a/FASTDOOM/options.h
++++ b/FASTDOOM/options.h
+@@ -5,7 +5,7 @@
+ #define SUPPORTS_HERCULES_AUTOMAP
+ #endif
+ 
+-#if defined(MODE_13H) || defined(MODE_CGA_BW) || defined(MODE_CGA16) || defined(MODE_CGA) || defined(MODE_CVB) || defined(MODE_HERC) || defined(MODE_INCOLOR) || defined(MODE_PCP) || defined(MODE_VBE2) || defined(MODE_EGA) || defined(MODE_CGA_AFH) || defined(MODE_CGA512) || defined(MODE_SIGMA)
++#if defined(MODE_13H) || defined(MODE_CGA_BW) || defined(MODE_CGA16) || defined(MODE_CGA) || defined(MODE_CVB) || defined(MODE_HERC) || defined(MODE_INCOLOR) || defined(MODE_PCP) || defined(MODE_VBE2) || defined(MODE_EGA) || defined(MODE_CGA_AFH) || defined(MODE_CGA512) || defined(MODE_SIGMA) || defined(MODE_CPQ)
+ #define USE_BACKBUFFER
+ #endif
+ 
+diff --git a/FASTDOOM/p_enemy.c b/FASTDOOM/p_enemy.c
+index 18269a3..7f05e22 100644
+--- a/FASTDOOM/p_enemy.c
++++ b/FASTDOOM/p_enemy.c
+@@ -485,7 +485,7 @@ byte P_LookForPlayers(mobj_t *actor)
+     if(stop == 0)
+         return 1;
+ 
+-    if (players.health <= 0 || !P_CheckSight(actor, players_mo))
++    if (players[consoleplayer].health <= 0 || !P_CheckSight(actor, players_mo))
+         return 1; // dead, out of sight
+ 
+     an = R_PointToAngle2(actor->x, actor->y, players_mo->x, players_mo->y) - actor->angle;
+@@ -514,7 +514,7 @@ byte P_LookForPlayersAllAround(mobj_t *actor)
+     if(stop == 0)
+         return 0;
+ 
+-    if (players.health <= 0 || !P_CheckSight(actor, players_mo))
++    if (players[consoleplayer].health <= 0 || !P_CheckSight(actor, players_mo))
+         return 0; // dead, out of sight
+ 
+     actor->target = players_mo;
+@@ -1643,7 +1643,7 @@ void A_BossDeath(mobj_t *mo)
+     }
+ 
+     // make sure there is a player alive for victory
+-    if (players.health <= 0)
++    if (players[consoleplayer].health <= 0)
+         return; // no one left alive, so do not end game
+ 
+     // scan the remaining thinkers to see
+diff --git a/FASTDOOM/p_inter.c b/FASTDOOM/p_inter.c
+index 6080ba8..5f53004 100644
+--- a/FASTDOOM/p_inter.c
++++ b/FASTDOOM/p_inter.c
+@@ -60,7 +60,7 @@ byte P_GiveAmmo(ammotype_t ammo, int num)
+ 	const int clipammo[NUMAMMO] = {10, 4, 20, 1};
+ 	int oldammo;
+ 
+-	if (ammo == am_noammo || players.ammo[ammo] == players.maxammo[ammo])
++	if (ammo == am_noammo || players[consoleplayer].ammo[ammo] == players[consoleplayer].maxammo[ammo])
+ 		return 0;
+ 
+ 	if (num)
+@@ -72,10 +72,10 @@ byte P_GiveAmmo(ammotype_t ammo, int num)
+ 	// you'll need in nightmare
+ 	num <<= gameskill == sk_baby || gameskill == sk_nightmare;
+ 
+-	oldammo = players.ammo[ammo];
+-	players.ammo[ammo] += num;
+-	if (players.ammo[ammo] > players.maxammo[ammo])
+-		players.ammo[ammo] = players.maxammo[ammo];
++	oldammo = players[consoleplayer].ammo[ammo];
++	players[consoleplayer].ammo[ammo] += num;
++	if (players[consoleplayer].ammo[ammo] > players[consoleplayer].maxammo[ammo])
++		players[consoleplayer].ammo[ammo] = players[consoleplayer].maxammo[ammo];
+ 
+ 	// If non zero ammo,
+ 	// don't change up weapons,
+@@ -89,33 +89,33 @@ byte P_GiveAmmo(ammotype_t ammo, int num)
+ 	switch (ammo)
+ 	{
+ 	case am_clip:
+-		if (players.readyweapon == wp_fist)
++		if (players[consoleplayer].readyweapon == wp_fist)
+ 		{
+-			if (players.weaponowned[wp_chaingun])
+-				players.pendingweapon = wp_chaingun;
++			if (players[consoleplayer].weaponowned[wp_chaingun])
++				players[consoleplayer].pendingweapon = wp_chaingun;
+ 			else
+-				players.pendingweapon = wp_pistol;
++				players[consoleplayer].pendingweapon = wp_pistol;
+ 		}
+ 		break;
+ 
+ 	case am_shell:
+-		if ((players.readyweapon == wp_fist || players.readyweapon == wp_pistol) && players.weaponowned[wp_shotgun])
++		if ((players[consoleplayer].readyweapon == wp_fist || players[consoleplayer].readyweapon == wp_pistol) && players[consoleplayer].weaponowned[wp_shotgun])
+ 		{
+-			players.pendingweapon = wp_shotgun;
++			players[consoleplayer].pendingweapon = wp_shotgun;
+ 		}
+ 		break;
+ 
+ 	case am_cell:
+-		if ((players.readyweapon == wp_fist || players.readyweapon == wp_pistol) && players.weaponowned[wp_plasma])
++		if ((players[consoleplayer].readyweapon == wp_fist || players[consoleplayer].readyweapon == wp_pistol) && players[consoleplayer].weaponowned[wp_plasma])
+ 		{
+-			players.pendingweapon = wp_plasma;
++			players[consoleplayer].pendingweapon = wp_plasma;
+ 		}
+ 		break;
+ 
+ 	case am_misl:
+-		if (players.readyweapon == wp_fist && players.weaponowned[wp_missile])
++		if (players[consoleplayer].readyweapon == wp_fist && players[consoleplayer].weaponowned[wp_missile])
+ 		{
+-			players.pendingweapon = wp_missile;
++			players[consoleplayer].pendingweapon = wp_missile;
+ 		}
+ 	}
+ 
+@@ -143,13 +143,13 @@ byte P_GiveWeapon(weapontype_t weapon, boolean dropped)
+ 	else
+ 		gaveammo = 0;
+ 
+-	if (players.weaponowned[weapon])
++	if (players[consoleplayer].weaponowned[weapon])
+ 		gaveweapon = 0;
+ 	else
+ 	{
+ 		gaveweapon = 1;
+-		players.weaponowned[weapon] = true;
+-		players.pendingweapon = weapon;
++		players[consoleplayer].weaponowned[weapon] = true;
++		players[consoleplayer].pendingweapon = weapon;
+ 	}
+ 
+ 	return (gaveweapon || gaveammo);
+@@ -161,13 +161,13 @@ byte P_GiveWeapon(weapontype_t weapon, boolean dropped)
+ //
+ byte P_NotGiveBody(int num)
+ {
+-	if (players.health >= MAXHEALTH)
++	if (players[consoleplayer].health >= MAXHEALTH)
+ 		return 1;
+ 
+-	players.health += num;
+-	if (players.health > MAXHEALTH)
+-		players.health = MAXHEALTH;
+-	players_mo->health = players.health;
++	players[consoleplayer].health += num;
++	if (players[consoleplayer].health > MAXHEALTH)
++		players[consoleplayer].health = MAXHEALTH;
++	players_mo->health = players[consoleplayer].health;
+ 
+ 	return 0;
+ }
+@@ -182,11 +182,11 @@ byte P_NotGiveArmor(int armortype)
+ 	int hits;
+ 
+ 	hits = Mul100(armortype);
+-	if (players.armorpoints >= hits)
++	if (players[consoleplayer].armorpoints >= hits)
+ 		return 1; // don't pick up
+ 
+-	players.armortype = armortype;
+-	players.armorpoints = hits;
++	players[consoleplayer].armortype = armortype;
++	players[consoleplayer].armorpoints = hits;
+ 
+ 	return 0;
+ }
+@@ -196,11 +196,11 @@ byte P_NotGiveArmor(int armortype)
+ //
+ void P_GiveCard(card_t card)
+ {
+-	if (players.cards[card])
++	if (players[consoleplayer].cards[card])
+ 		return;
+ 
+-	players.bonuscount = BONUSADD;
+-	players.cards[card] = 1;
++	players[consoleplayer].bonuscount = BONUSADD;
++	players[consoleplayer].cards[card] = 1;
+ }
+ 
+ //
+@@ -211,28 +211,28 @@ byte P_NotGivePower(int power)
+ 	switch (power)
+ 	{
+ 	case pw_invulnerability:
+-		players.powers[power] = INVULNTICS;
++		players[consoleplayer].powers[power] = INVULNTICS;
+ 		return 0;
+ 	case pw_invisibility:
+-		players.powers[power] = INVISTICS;
++		players[consoleplayer].powers[power] = INVISTICS;
+ 		players_mo->flags |= MF_SHADOW;
+ 		return 0;
+ 	case pw_infrared:
+-		players.powers[power] = INFRATICS;
++		players[consoleplayer].powers[power] = INFRATICS;
+ 		return 0;
+ 	case pw_ironfeet:
+-		players.powers[power] = IRONTICS;
++		players[consoleplayer].powers[power] = IRONTICS;
+ 		return 0;
+ 	case pw_strength:
+ 		P_NotGiveBody(100);
+-		players.powers[power] = 1;
++		players[consoleplayer].powers[power] = 1;
+ 		return 0;
+ 	}
+ 
+-	if (players.powers[power])
++	if (players[consoleplayer].powers[power])
+ 		return 1; // already got it
+ 
+-	players.powers[power] = 1;
++	players[consoleplayer].powers[power] = 1;
+ 	return 0;
+ }
+ 
+@@ -264,87 +264,87 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher)
+ 	case SPR_ARM1:
+ 		if (P_NotGiveArmor(1))
+ 			return;
+-		players.message = GOTARMOR;
++		players[consoleplayer].message = GOTARMOR;
+ 		break;
+ 
+ 	case SPR_ARM2:
+ 		if (P_NotGiveArmor(2))
+ 			return;
+-		players.message = GOTMEGA;
++		players[consoleplayer].message = GOTMEGA;
+ 		break;
+ 
+ 		// bonus items
+ 	case SPR_BON1:
+-		players.health++; // can go over 100%
+-		if (players.health > 200)
+-			players.health = 200;
+-		players_mo->health = players.health;
+-		players.message = GOTHTHBONUS;
++		players[consoleplayer].health++; // can go over 100%
++		if (players[consoleplayer].health > 200)
++			players[consoleplayer].health = 200;
++		players_mo->health = players[consoleplayer].health;
++		players[consoleplayer].message = GOTHTHBONUS;
+ 		break;
+ 
+ 	case SPR_BON2:
+-		players.armorpoints++; // can go over 100%
+-		if (players.armorpoints > 200)
+-			players.armorpoints = 200;
+-		if (!players.armortype)
+-			players.armortype = 1;
+-		players.message = GOTARMBONUS;
++		players[consoleplayer].armorpoints++; // can go over 100%
++		if (players[consoleplayer].armorpoints > 200)
++			players[consoleplayer].armorpoints = 200;
++		if (!players[consoleplayer].armortype)
++			players[consoleplayer].armortype = 1;
++		players[consoleplayer].message = GOTARMBONUS;
+ 		break;
+ 
+ 	case SPR_SOUL:
+-		players.health += 100;
+-		if (players.health > 200)
+-			players.health = 200;
+-		players_mo->health = players.health;
+-		players.message = GOTSUPER;
++		players[consoleplayer].health += 100;
++		if (players[consoleplayer].health > 200)
++			players[consoleplayer].health = 200;
++		players_mo->health = players[consoleplayer].health;
++		players[consoleplayer].message = GOTSUPER;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 	case SPR_MEGA:
+ 		if (gamemode != commercial)
+ 			return;
+-		players.health = 200;
+-		players_mo->health = players.health;
++		players[consoleplayer].health = 200;
++		players_mo->health = players[consoleplayer].health;
+ 		P_NotGiveArmor(2);
+-		players.message = GOTMSPHERE;
++		players[consoleplayer].message = GOTMSPHERE;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 		// cards
+ 		// leave cards for everyone
+ 	case SPR_BKEY:
+-		if (!players.cards[it_bluecard])
+-			players.message = GOTBLUECARD;
++		if (!players[consoleplayer].cards[it_bluecard])
++			players[consoleplayer].message = GOTBLUECARD;
+ 		P_GiveCard(it_bluecard);
+ 		break;
+ 
+ 	case SPR_YKEY:
+-		if (!players.cards[it_yellowcard])
+-			players.message = GOTYELWCARD;
++		if (!players[consoleplayer].cards[it_yellowcard])
++			players[consoleplayer].message = GOTYELWCARD;
+ 		P_GiveCard(it_yellowcard);
+ 		break;
+ 
+ 	case SPR_RKEY:
+-		if (!players.cards[it_redcard])
+-			players.message = GOTREDCARD;
++		if (!players[consoleplayer].cards[it_redcard])
++			players[consoleplayer].message = GOTREDCARD;
+ 		P_GiveCard(it_redcard);
+ 		break;
+ 
+ 	case SPR_BSKU:
+-		if (!players.cards[it_blueskull])
+-			players.message = GOTBLUESKUL;
++		if (!players[consoleplayer].cards[it_blueskull])
++			players[consoleplayer].message = GOTBLUESKUL;
+ 		P_GiveCard(it_blueskull);
+ 		break;
+ 
+ 	case SPR_YSKU:
+-		if (!players.cards[it_yellowskull])
+-			players.message = GOTYELWSKUL;
++		if (!players[consoleplayer].cards[it_yellowskull])
++			players[consoleplayer].message = GOTYELWSKUL;
+ 		P_GiveCard(it_yellowskull);
+ 		break;
+ 
+ 	case SPR_RSKU:
+-		if (!players.cards[it_redskull])
+-			players.message = GOTREDSKULL;
++		if (!players[consoleplayer].cards[it_redskull])
++			players[consoleplayer].message = GOTREDSKULL;
+ 		P_GiveCard(it_redskull);
+ 		break;
+ 
+@@ -352,57 +352,57 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher)
+ 	case SPR_STIM:
+ 		if (P_NotGiveBody(10))
+ 			return;
+-		players.message = GOTSTIM;
++		players[consoleplayer].message = GOTSTIM;
+ 		break;
+ 
+ 	case SPR_MEDI:
+ 		if (P_NotGiveBody(25))
+ 			return;
+-		players.message = GOTMEDIKIT;
++		players[consoleplayer].message = GOTMEDIKIT;
+ 		break;
+ 
+ 		// power ups
+ 	case SPR_PINV:
+ 		if (P_NotGivePower(pw_invulnerability))
+ 			return;
+-		players.message = GOTINVUL;
++		players[consoleplayer].message = GOTINVUL;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 	case SPR_PSTR:
+ 		if (P_NotGivePower(pw_strength))
+ 			return;
+-		players.message = GOTBERSERK;
+-		if (players.readyweapon != wp_fist)
+-			players.pendingweapon = wp_fist;
++		players[consoleplayer].message = GOTBERSERK;
++		if (players[consoleplayer].readyweapon != wp_fist)
++			players[consoleplayer].pendingweapon = wp_fist;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 	case SPR_PINS:
+ 		if (P_NotGivePower(pw_invisibility))
+ 			return;
+-		players.message = GOTINVIS;
++		players[consoleplayer].message = GOTINVIS;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 	case SPR_SUIT:
+ 		if (P_NotGivePower(pw_ironfeet))
+ 			return;
+-		players.message = GOTSUIT;
++		players[consoleplayer].message = GOTSUIT;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 	case SPR_PMAP:
+ 		if (P_NotGivePower(pw_allmap))
+ 			return;
+-		players.message = GOTMAP;
++		players[consoleplayer].message = GOTMAP;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+ 	case SPR_PVIS:
+ 		if (P_NotGivePower(pw_infrared))
+ 			return;
+-		players.message = GOTVISOR;
++		players[consoleplayer].message = GOTVISOR;
+ 		sound = sfx_getpow;
+ 		break;
+ 
+@@ -418,129 +418,129 @@ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher)
+ 			if (!P_GiveAmmo(am_clip, 1))
+ 				return;
+ 		}
+-		players.message = GOTCLIP;
++		players[consoleplayer].message = GOTCLIP;
+ 		break;
+ 
+ 	case SPR_AMMO:
+ 		if (!P_GiveAmmo(am_clip, 5))
+ 			return;
+-		players.message = GOTCLIPBOX;
++		players[consoleplayer].message = GOTCLIPBOX;
+ 		break;
+ 
+ 	case SPR_ROCK:
+ 		if (!P_GiveAmmo(am_misl, 1))
+ 			return;
+-		players.message = GOTROCKET;
++		players[consoleplayer].message = GOTROCKET;
+ 		break;
+ 
+ 	case SPR_BROK:
+ 		if (!P_GiveAmmo(am_misl, 5))
+ 			return;
+-		players.message = GOTROCKBOX;
++		players[consoleplayer].message = GOTROCKBOX;
+ 		break;
+ 
+ 	case SPR_CELL:
+ 		if (!P_GiveAmmo(am_cell, 1))
+ 			return;
+-		players.message = GOTCELL;
++		players[consoleplayer].message = GOTCELL;
+ 		break;
+ 
+ 	case SPR_CELP:
+ 		if (!P_GiveAmmo(am_cell, 5))
+ 			return;
+-		players.message = GOTCELLBOX;
++		players[consoleplayer].message = GOTCELLBOX;
+ 		break;
+ 
+ 	case SPR_SHEL:
+ 		if (!P_GiveAmmo(am_shell, 1))
+ 			return;
+-		players.message = GOTSHELLS;
++		players[consoleplayer].message = GOTSHELLS;
+ 		break;
+ 
+ 	case SPR_SBOX:
+ 		if (!P_GiveAmmo(am_shell, 5))
+ 			return;
+-		players.message = GOTSHELLBOX;
++		players[consoleplayer].message = GOTSHELLBOX;
+ 		break;
+ 
+ 	case SPR_BPAK:
+-		if (!players.backpack)
++		if (!players[consoleplayer].backpack)
+ 		{
+-			players.maxammo[0] *= 2;
+-			players.maxammo[1] *= 2;
+-			players.maxammo[2] *= 2;
+-			players.maxammo[3] *= 2;
+-			players.backpack = 1;
++			players[consoleplayer].maxammo[0] *= 2;
++			players[consoleplayer].maxammo[1] *= 2;
++			players[consoleplayer].maxammo[2] *= 2;
++			players[consoleplayer].maxammo[3] *= 2;
++			players[consoleplayer].backpack = 1;
+ 		}
+ 		P_GiveAmmo(0, 1);
+ 		P_GiveAmmo(1, 1);
+ 		P_GiveAmmo(2, 1);
+ 		P_GiveAmmo(3, 1);
+-		players.message = GOTBACKPACK;
++		players[consoleplayer].message = GOTBACKPACK;
+ 		break;
+ 
+ 		// weapons
+ 	case SPR_BFUG:
+ 		if (!P_GiveWeapon(wp_bfg, false))
+ 			return;
+-		players.message = GOTBFG9000;
++		players[consoleplayer].message = GOTBFG9000;
+ 		sound = sfx_wpnup;
+ 		break;
+ 
+ 	case SPR_MGUN:
+ 		if (!P_GiveWeapon(wp_chaingun, special->flags & MF_DROPPED))
+ 			return;
+-		players.message = GOTCHAINGUN;
++		players[consoleplayer].message = GOTCHAINGUN;
+ 		sound = sfx_wpnup;
+ 		break;
+ 
+ 	case SPR_CSAW:
+ 		if (!P_GiveWeapon(wp_chainsaw, false))
+ 			return;
+-		players.message = GOTCHAINSAW;
++		players[consoleplayer].message = GOTCHAINSAW;
+ 		sound = sfx_wpnup;
+ 		break;
+ 
+ 	case SPR_LAUN:
+ 		if (!P_GiveWeapon(wp_missile, false))
+ 			return;
+-		players.message = GOTLAUNCHER;
++		players[consoleplayer].message = GOTLAUNCHER;
+ 		sound = sfx_wpnup;
+ 		break;
+ 
+ 	case SPR_PLAS:
+ 		if (!P_GiveWeapon(wp_plasma, false))
+ 			return;
+-		players.message = GOTPLASMA;
++		players[consoleplayer].message = GOTPLASMA;
+ 		sound = sfx_wpnup;
+ 		break;
+ 
+ 	case SPR_SHOT:
+ 		if (!P_GiveWeapon(wp_shotgun, special->flags & MF_DROPPED))
+ 			return;
+-		players.message = GOTSHOTGUN;
++		players[consoleplayer].message = GOTSHOTGUN;
+ 		sound = sfx_wpnup;
+ 		break;
+ 
+ 	case SPR_SGN2:
+ 		if (!P_GiveWeapon(wp_supershotgun, special->flags & MF_DROPPED))
+ 			return;
+-		players.message = GOTSHOTGUN2;
++		players[consoleplayer].message = GOTSHOTGUN2;
+ 		sound = sfx_wpnup;
+ 		break;
+ 	}
+ 
+-	players.itemcount += (special->flags & MF_COUNTITEM) != 0;
++	players[consoleplayer].itemcount += (special->flags & MF_COUNTITEM) != 0;
+ 
+ 	P_RemoveMobj(special);
+-	players.bonuscount += BONUSADD;
++	players[consoleplayer].bonuscount += BONUSADD;
+ 	S_StartSound(NULL, sound);
+ }
+ 
+ //
+ // KillMobj
+ //
+-void P_KillMobj(mobj_t *target)
++void P_KillMobj(mobj_t *source, mobj_t *target)
+ {
+ 	byte item;
+ 	mobj_t *mo;
+@@ -553,16 +553,44 @@ void P_KillMobj(mobj_t *target)
+ 	target->flags |= MF_CORPSE | MF_DROPOFF;
+ 	target->height >>= 2;
+ 
+-	players.killcount += (target->flags & MF_COUNTKILL) != 0;
+-	
++	// Killcount belongs to the slayer, not always consoleplayer (vanilla
++	// gave every netplayer their own count). Fall back to consoleplayer
++	// for environment-kills with no source.
++	if ((target->flags & MF_COUNTKILL) != 0)
++	{
++		if (source && source->player)
++			source->player->killcount++;
++		else
++			players[consoleplayer].killcount++;
++	}
++
++	// Frag accounting: only counts when a player kills a player.
++	// Suicide (source == target) and environmental death (source == NULL)
++	// debit the victim's own slot, matching vanilla. Pointer arithmetic
++	// on the players[] array gives us the slot index.
++	if (target->player && source && source->player)
++	{
++		int victim = (int)(target->player - players);
++		if (source == target || !source->player)
++			source->player->frags[victim]--;
++		else
++			source->player->frags[victim]++;
++	}
++
+ 	if (target->player)
+ 	{
+ 		target->flags &= ~MF_SOLID;
+ 		target->player->playerstate = PST_DEAD;
+-		P_DropWeapon();
++		// P_DropWeapon (and the whole psprite machinery) is hard-coded
++		// to consoleplayer in FastDoom. Calling it on a bot death writes
++		// consoleplayer's pspr to downstate mid-fire and recursively re-
++		// enters state actions — observed crash. Only fire it when the
++		// victim is the local player.
++		if (target->player == &players[consoleplayer])
++			P_DropWeapon();
+ 
+ #if defined(MODE_X) || defined(MODE_Y) || defined(MODE_Y_HALF) || defined(USE_BACKBUFFER) || defined(MODE_VBE2_DIRECT)
+-		if (target->player == &players && automapactive)
++		if (target->player == &players[consoleplayer] && automapactive)
+ 		{
+ 			// don't die in auto map,
+ 			// switch view prior to dying
+@@ -705,6 +733,7 @@ void P_DamageMobj(mobj_t *target,
+ 
+ 		player->attacker = source;
+ 		player->damagecount += damage; // add damage after armor / invuln
++		player->recent_damage += damage;
+ 
+ 		if (player->damagecount > 100)
+ 			player->damagecount = 100; // teleport stomp does 10k points...
+@@ -714,7 +743,7 @@ void P_DamageMobj(mobj_t *target,
+ 	target->health -= damage;
+ 	if (target->health <= 0)
+ 	{
+-		P_KillMobj(target);
++		P_KillMobj(source, target);
+ 		return;
+ 	}
+ 
+@@ -794,6 +823,7 @@ void P_DamageMobj2(mobj_t *target, int damage)
+ 
+ 		player->attacker = NULL;
+ 		player->damagecount += damage; // add damage after armor / invuln
++		player->recent_damage += damage;
+ 
+ 		if (player->damagecount > 100)
+ 			player->damagecount = 100; // teleport stomp does 10k points...
+@@ -803,7 +833,9 @@ void P_DamageMobj2(mobj_t *target, int damage)
+ 	target->health -= damage;
+ 	if (target->health <= 0)
+ 	{
+-		P_KillMobj(target);
++		// P_DamageMobj2 is the no-source variant (slime, crusher, etc.).
++		// No frag goes to anyone; pass NULL.
++		P_KillMobj(NULL, target);
+ 		return;
+ 	}
+ 
+diff --git a/FASTDOOM/p_local.h b/FASTDOOM/p_local.h
+index b8d9cc2..0d69b21 100644
+--- a/FASTDOOM/p_local.h
++++ b/FASTDOOM/p_local.h
+@@ -74,7 +74,16 @@ void P_DropWeapon(void);
+ //
+ // P_USER
+ //
+-void P_PlayerThink(void);
++void P_PlayerThink(int playernum);
++
++//
++// P_BOT — random-walk bots driven by the bot_brain module. Defined
++// in p_setup.c; brain itself lives in bot_brain.c. The transputer
++// integration replaces bot_brain_decide, not these.
++//
++void P_ClearBotRoster(void);
++void P_RegisterBot(struct mobj_s *mo);
++void P_TickBots(void);
+ 
+ //
+ // P_MOBJ
+diff --git a/FASTDOOM/p_map.c b/FASTDOOM/p_map.c
+index 3e6c870..3fca714 100644
+--- a/FASTDOOM/p_map.c
++++ b/FASTDOOM/p_map.c
+@@ -319,7 +319,7 @@ byte PIT_CheckThing(mobj_t *thing)
+             if (thing->type != MT_PLAYER)
+             {
+                 // Explode, but do no damage.
+-                // Let players missile other players.
++                // Let players missile other players[consoleplayer].
+                 return 0;
+             }
+         }
+diff --git a/FASTDOOM/p_mobj.c b/FASTDOOM/p_mobj.c
+index 35389b8..2124dd2 100644
+--- a/FASTDOOM/p_mobj.c
++++ b/FASTDOOM/p_mobj.c
+@@ -35,7 +35,7 @@
+ 
+ #include "doomstat.h"
+ 
+-void G_PlayerReborn();
++void G_PlayerReborn(int playernum);
+ void P_SpawnMapThing(mapthing_t *mthing);
+ 
+ //
+@@ -532,37 +532,35 @@ void P_RemoveMobj(mobj_t *mobj)
+ // Most of the player structure stays unchanged
+ //  between levels.
+ //
+-void P_SpawnPlayer(mapthing_t *mthing)
++void P_SpawnPlayerAt(int playernum, mapthing_t *mthing)
+ {
+     player_t *p;
+     fixed_t x;
+     fixed_t y;
+     fixed_t z;
+-
+     mobj_t *mobj;
+ 
+-    p = &players;
++    p = &players[playernum];
+ 
+     if (p->playerstate == PST_REBORN)
+-        G_PlayerReborn();
++        G_PlayerReborn(playernum);
+ 
+     x = mthing->x << FRACBITS;
+     y = mthing->y << FRACBITS;
+     z = ONFLOORZ;
+     mobj = P_SpawnMobj(x, y, z, MT_PLAYER);
+ 
+-    // set color translations for player sprites
+     if (mthing->type > 1)
+         mobj->flags |= (mthing->type - 1) << MF_TRANSSHIFT;
+ 
+-    // VITI95: OPTIMIZE
+     mobj->angle = ANG45 * (mthing->angle / 45);
+     mobj->prevangle = mobj->angle;
+     mobj->player = p;
+     mobj->health = p->health;
+ 
+     p->mo = mobj;
+-    players_mo = mobj;
++    if (playernum == consoleplayer)
++        players_mo = mobj;
+     p->playerstate = PST_LIVE;
+     p->refire = 0;
+     p->message = NULL;
+@@ -572,18 +570,25 @@ void P_SpawnPlayer(mapthing_t *mthing)
+     p->fixedcolormap = 0;
+     p->viewheight = VIEWHEIGHT;
+ 
+-    // setup gun psprite
+-    P_SetupPsprites();
+-
+-    if (mthing->type - 1 == 0)
++    // Only the local view sets up its own gun psprite + HUD widgets.
++    if (playernum == consoleplayer)
+     {
+-        // wake up the status bar
+-        ST_Start();
+-        // wake up the heads up text
+-        HU_Start();
++        P_SetupPsprites();
++        if (mthing->type - 1 == 0)
++        {
++            ST_Start();
++            HU_Start();
++        }
+     }
+ }
+ 
++// Vanilla-shape entry — spawns into consoleplayer's slot. Kept so
++// P_SpawnMapThing(type==1) doesn't need to know about player indices.
++void P_SpawnPlayer(mapthing_t *mthing)
++{
++    P_SpawnPlayerAt(consoleplayer, mthing);
++}
++
+ //
+ // P_SpawnMapThing
+ // The fields of the mapthing should
+@@ -599,11 +604,27 @@ void P_SpawnMapThing(mapthing_t *mthing)
+     fixed_t z;
+ 
+     // count deathmatch start positions
+-    if (!mthing || mthing->type == 11 || mthing->type == 2 || mthing->type == 3 || mthing->type == 4)
++    if (!mthing)
++        return;
++
++    if (mthing->type == 11)
+     {
++        // Append to deathmatchstarts[] until the cap. mapthing pointer
++        // values in the WAD stay valid for the life of the level, but
++        // we copy by value so the array survives wad lump unloads.
++        if (deathmatch_p - deathmatchstarts < MAX_DEATHMATCH_STARTS)
++        {
++            *deathmatch_p = *mthing;
++            deathmatch_p++;
++        }
+         return;
+     }
+ 
++    // Coop player starts: discard (single-player FastDoom never used these,
++    // and Phase B is still slot-0 only — Phase D wires real coop spawns).
++    if (mthing->type == 2 || mthing->type == 3 || mthing->type == 4)
++        return;
++
+     // PS3DOOM: This will fix the crash in eg. plutonia.wad map12.
+     if (mthing->type <= 0)
+         return;
+diff --git a/FASTDOOM/p_pspr.c b/FASTDOOM/p_pspr.c
+index 370b6d3..55ac6b1 100644
+--- a/FASTDOOM/p_pspr.c
++++ b/FASTDOOM/p_pspr.c
+@@ -132,7 +132,7 @@ void P_SetPsprite(byte position, unsigned short stnum)
+     pspdef_t *psp;
+     state_t *state;
+ 
+-    psp = &players.psprites[position];
++    psp = &players[consoleplayer].psprites[position];
+ 
+     do
+     {
+@@ -172,16 +172,16 @@ void P_BringUpWeapon(void)
+ {
+     unsigned short newstate;
+ 
+-    if (players.pendingweapon == wp_nochange)
+-        players.pendingweapon = players.readyweapon;
++    if (players[consoleplayer].pendingweapon == wp_nochange)
++        players[consoleplayer].pendingweapon = players[consoleplayer].readyweapon;
+ 
+-    if (players.pendingweapon == wp_chainsaw)
++    if (players[consoleplayer].pendingweapon == wp_chainsaw)
+         S_StartSound(players_mo, sfx_sawup);
+ 
+-    newstate = weaponinfo[players.pendingweapon].upstate;
++    newstate = weaponinfo[players[consoleplayer].pendingweapon].upstate;
+ 
+-    players.pendingweapon = wp_nochange;
+-    players.psprites[ps_weapon].sy = WEAPONBOTTOM;
++    players[consoleplayer].pendingweapon = wp_nochange;
++    players[consoleplayer].psprites[ps_weapon].sy = WEAPONBOTTOM;
+ 
+     P_SetPsprite(ps_weapon, newstate);
+ }
+@@ -196,67 +196,67 @@ byte P_CheckAmmo(void)
+     ammotype_t ammo;
+     int count;
+ 
+-    ammo = weaponinfo[players.readyweapon].ammo;
++    ammo = weaponinfo[players[consoleplayer].readyweapon].ammo;
+ 
+     // Minimal amount for one shot varies.
+-    if (players.readyweapon == wp_bfg)
++    if (players[consoleplayer].readyweapon == wp_bfg)
+         count = BFGCELLS;
+-    else if (players.readyweapon == wp_supershotgun)
++    else if (players[consoleplayer].readyweapon == wp_supershotgun)
+         count = 2; // Double barrel.
+     else
+         count = 1; // Regular.
+ 
+     // Some do not need ammunition anyway.
+     // Return if current ammunition sufficient.
+-    if (ammo == am_noammo || players.ammo[ammo] >= count)
++    if (ammo == am_noammo || players[consoleplayer].ammo[ammo] >= count)
+         return 1;
+ 
+     // Out of ammo, pick a weapon to change to.
+     // Preferences are set here.
+     do
+     {
+-        if (players.weaponowned[wp_plasma] && players.ammo[am_cell] && (gamemode != shareware))
++        if (players[consoleplayer].weaponowned[wp_plasma] && players[consoleplayer].ammo[am_cell] && (gamemode != shareware))
+         {
+-            players.pendingweapon = wp_plasma;
++            players[consoleplayer].pendingweapon = wp_plasma;
+         }
+-        else if (players.weaponowned[wp_supershotgun] && players.ammo[am_shell] > 2 && (gamemode == commercial))
++        else if (players[consoleplayer].weaponowned[wp_supershotgun] && players[consoleplayer].ammo[am_shell] > 2 && (gamemode == commercial))
+         {
+-            players.pendingweapon = wp_supershotgun;
++            players[consoleplayer].pendingweapon = wp_supershotgun;
+         }
+-        else if (players.weaponowned[wp_chaingun] && players.ammo[am_clip])
++        else if (players[consoleplayer].weaponowned[wp_chaingun] && players[consoleplayer].ammo[am_clip])
+         {
+-            players.pendingweapon = wp_chaingun;
++            players[consoleplayer].pendingweapon = wp_chaingun;
+         }
+-        else if (players.weaponowned[wp_shotgun] && players.ammo[am_shell])
++        else if (players[consoleplayer].weaponowned[wp_shotgun] && players[consoleplayer].ammo[am_shell])
+         {
+-            players.pendingweapon = wp_shotgun;
++            players[consoleplayer].pendingweapon = wp_shotgun;
+         }
+-        else if (players.ammo[am_clip])
++        else if (players[consoleplayer].ammo[am_clip])
+         {
+-            players.pendingweapon = wp_pistol;
++            players[consoleplayer].pendingweapon = wp_pistol;
+         }
+-        else if (players.weaponowned[wp_chainsaw])
++        else if (players[consoleplayer].weaponowned[wp_chainsaw])
+         {
+-            players.pendingweapon = wp_chainsaw;
++            players[consoleplayer].pendingweapon = wp_chainsaw;
+         }
+-        else if (players.weaponowned[wp_missile] && players.ammo[am_misl])
++        else if (players[consoleplayer].weaponowned[wp_missile] && players[consoleplayer].ammo[am_misl])
+         {
+-            players.pendingweapon = wp_missile;
++            players[consoleplayer].pendingweapon = wp_missile;
+         }
+-        else if (players.weaponowned[wp_bfg] && players.ammo[am_cell] > 40 && (gamemode != shareware))
++        else if (players[consoleplayer].weaponowned[wp_bfg] && players[consoleplayer].ammo[am_cell] > 40 && (gamemode != shareware))
+         {
+-            players.pendingweapon = wp_bfg;
++            players[consoleplayer].pendingweapon = wp_bfg;
+         }
+         else
+         {
+             // If everything fails.
+-            players.pendingweapon = wp_fist;
++            players[consoleplayer].pendingweapon = wp_fist;
+         }
+ 
+-    } while (players.pendingweapon == wp_nochange);
++    } while (players[consoleplayer].pendingweapon == wp_nochange);
+ 
+     // Now set appropriate weapon overlay.
+-    P_SetPsprite(ps_weapon, weaponinfo[players.readyweapon].downstate);
++    P_SetPsprite(ps_weapon, weaponinfo[players[consoleplayer].readyweapon].downstate);
+ 
+     return 0;
+ }
+@@ -272,7 +272,7 @@ void P_FireWeapon(void)
+         return;
+ 
+     P_NotSetMobjState(players_mo, S_PLAY_ATK1);
+-    newstate = weaponinfo[players.readyweapon].atkstate;
++    newstate = weaponinfo[players[consoleplayer].readyweapon].atkstate;
+     P_SetPsprite(ps_weapon, newstate);
+     P_NoiseAlert();
+ }
+@@ -283,7 +283,7 @@ void P_FireWeapon(void)
+ //
+ void P_DropWeapon(void)
+ {
+-    P_SetPsprite(ps_weapon, weaponinfo[players.readyweapon].downstate);
++    P_SetPsprite(ps_weapon, weaponinfo[players[consoleplayer].readyweapon].downstate);
+ }
+ 
+ //
+@@ -305,41 +305,41 @@ void A_WeaponReady(player_t *player,
+         P_NotSetMobjState(players_mo, S_PLAY);
+     }
+ 
+-    if (players.readyweapon == wp_chainsaw && psp->state == &states[S_SAW])
++    if (players[consoleplayer].readyweapon == wp_chainsaw && psp->state == &states[S_SAW])
+     {
+         S_StartSound(players_mo, sfx_sawidl);
+     }
+ 
+     // check for change
+     //  if player is dead, put the weapon away
+-    if (players.pendingweapon != wp_nochange || !players.health)
++    if (players[consoleplayer].pendingweapon != wp_nochange || !players[consoleplayer].health)
+     {
+         // change weapon
+         //  (pending weapon should allready be validated)
+-        newstate = weaponinfo[players.readyweapon].downstate;
++        newstate = weaponinfo[players[consoleplayer].readyweapon].downstate;
+         P_SetPsprite(ps_weapon, newstate);
+         return;
+     }
+ 
+     // check for fire
+     //  the missile launcher and bfg do not auto fire
+-    if (players.cmd.buttons & BT_ATTACK)
++    if (players[consoleplayer].cmd.buttons & BT_ATTACK)
+     {
+-        if (!players.attackdown || (players.readyweapon != wp_missile && players.readyweapon != wp_bfg))
++        if (!players[consoleplayer].attackdown || (players[consoleplayer].readyweapon != wp_missile && players[consoleplayer].readyweapon != wp_bfg))
+         {
+-            players.attackdown = true;
++            players[consoleplayer].attackdown = true;
+             P_FireWeapon();
+             return;
+         }
+     }
+     else
+-        players.attackdown = false;
++        players[consoleplayer].attackdown = false;
+ 
+     // bob the weapon based on movement speed
+     angle = (128 * leveltime) & FINEMASK;
+-    psp->sx = FRACUNIT + FixedMul(players.bob, finecosine[angle]);
++    psp->sx = FRACUNIT + FixedMul(players[consoleplayer].bob, finecosine[angle]);
+     angle &= FINEANGLES / 2 - 1;
+-    psp->sy = WEAPONTOP + FixedMul(players.bob, finesine[angle]);
++    psp->sy = WEAPONTOP + FixedMul(players[consoleplayer].bob, finesine[angle]);
+ }
+ 
+ //
+@@ -353,14 +353,14 @@ void A_ReFire(player_t *player,
+ 
+     // check for fire
+     //  (if a weaponchange is pending, let it go through instead)
+-    if ((players.cmd.buttons & BT_ATTACK) && players.pendingweapon == wp_nochange && players.health)
++    if ((players[consoleplayer].cmd.buttons & BT_ATTACK) && players[consoleplayer].pendingweapon == wp_nochange && players[consoleplayer].health)
+     {
+-        players.refire++;
++        players[consoleplayer].refire++;
+         P_FireWeapon();
+     }
+     else
+     {
+-        players.refire = 0;
++        players[consoleplayer].refire = 0;
+         P_CheckAmmo();
+     }
+ }
+@@ -386,7 +386,7 @@ void A_Lower(player_t *player,
+         return;
+ 
+     // Player is dead.
+-    if (players.playerstate == PST_DEAD)
++    if (players[consoleplayer].playerstate == PST_DEAD)
+     {
+         psp->sy = WEAPONBOTTOM;
+ 
+@@ -396,14 +396,14 @@ void A_Lower(player_t *player,
+ 
+     // The old weapon has been lowered off the screen,
+     // so change the weapon and start raising it
+-    if (!players.health)
++    if (!players[consoleplayer].health)
+     {
+         // Player is dead, so keep the weapon off screen.
+         P_SetPsprite(ps_weapon, S_NULL);
+         return;
+     }
+ 
+-    players.readyweapon = players.pendingweapon;
++    players[consoleplayer].readyweapon = players[consoleplayer].pendingweapon;
+ 
+     P_BringUpWeapon();
+ }
+@@ -425,7 +425,7 @@ void A_Raise(player_t *player,
+ 
+     // The weapon has been raised all the way,
+     //  so change to the ready state.
+-    newstate = weaponinfo[players.readyweapon].readystate;
++    newstate = weaponinfo[players[consoleplayer].readyweapon].readystate;
+ 
+     P_SetPsprite(ps_weapon, newstate);
+ }
+@@ -437,7 +437,7 @@ void A_GunFlash(player_t *player,
+                 pspdef_t *psp)
+ {
+     P_NotSetMobjState(players_mo, S_PLAY_ATK2);
+-    P_SetPsprite(ps_flash, weaponinfo[players.readyweapon].flashstate);
++    P_SetPsprite(ps_flash, weaponinfo[players[consoleplayer].readyweapon].flashstate);
+ }
+ 
+ //
+@@ -456,7 +456,7 @@ void A_Punch(player_t *player,
+ 
+     damage = P_Random_Mul2_Mod10_Plus1;
+ 
+-    if (players.powers[pw_strength])
++    if (players[consoleplayer].powers[pw_strength])
+         damage = Mul10(damage);
+ 
+     angle = players_mo->angle;
+@@ -529,7 +529,7 @@ void A_Saw(player_t *player,
+ void A_FireMissile(player_t *player,
+                    pspdef_t *psp)
+ {
+-    players.ammo[weaponinfo[players.readyweapon].ammo]--;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo]--;
+     P_SpawnPlayerMissile(MT_ROCKET);
+ }
+ 
+@@ -539,7 +539,7 @@ void A_FireMissile(player_t *player,
+ void A_FireBFG(player_t *player,
+                pspdef_t *psp)
+ {
+-    players.ammo[weaponinfo[players.readyweapon].ammo] -= BFGCELLS;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo] -= BFGCELLS;
+     P_SpawnPlayerMissile(MT_BFG);
+ }
+ 
+@@ -549,9 +549,9 @@ void A_FireBFG(player_t *player,
+ void A_FirePlasma(player_t *player,
+                   pspdef_t *psp)
+ {
+-    players.ammo[weaponinfo[players.readyweapon].ammo]--;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo]--;
+ 
+-    P_SetPsprite(ps_flash, weaponinfo[players.readyweapon].flashstate + (P_Random_And1));
++    P_SetPsprite(ps_flash, weaponinfo[players[consoleplayer].readyweapon].flashstate + (P_Random_And1));
+ 
+     P_SpawnPlayerMissile(MT_PLASMA);
+ }
+@@ -613,12 +613,12 @@ void A_FirePistol(player_t *player,
+     S_StartSound(players_mo, sfx_pistol);
+ 
+     P_NotSetMobjState(players_mo, S_PLAY_ATK2);
+-    players.ammo[weaponinfo[players.readyweapon].ammo]--;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo]--;
+ 
+-    P_SetPsprite(ps_flash, weaponinfo[players.readyweapon].flashstate);
++    P_SetPsprite(ps_flash, weaponinfo[players[consoleplayer].readyweapon].flashstate);
+ 
+     P_BulletSlope();
+-    P_GunShot(!players.refire);
++    P_GunShot(!players[consoleplayer].refire);
+ }
+ 
+ //
+@@ -630,9 +630,9 @@ void A_FireShotgun(player_t *player,
+     S_StartSound(players_mo, sfx_shotgn);
+     P_NotSetMobjState(players_mo, S_PLAY_ATK2);
+ 
+-    players.ammo[weaponinfo[players.readyweapon].ammo]--;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo]--;
+ 
+-    P_SetPsprite(ps_flash, weaponinfo[players.readyweapon].flashstate);
++    P_SetPsprite(ps_flash, weaponinfo[players[consoleplayer].readyweapon].flashstate);
+ 
+     P_BulletSlope();
+ 
+@@ -658,9 +658,9 @@ void A_FireShotgun2(player_t *player,
+     S_StartSound(players_mo, sfx_dshtgn);
+     P_NotSetMobjState(players_mo, S_PLAY_ATK2);
+ 
+-    players.ammo[weaponinfo[players.readyweapon].ammo] -= 2;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo] -= 2;
+ 
+-    P_SetPsprite(ps_flash, weaponinfo[players.readyweapon].flashstate);
++    P_SetPsprite(ps_flash, weaponinfo[players[consoleplayer].readyweapon].flashstate);
+ 
+     P_BulletSlope();
+ 
+@@ -686,19 +686,19 @@ void A_FireShotgun2(player_t *player,
+ void A_FireCGun(player_t *player,
+                 pspdef_t *psp)
+ {
+-    if (!players.ammo[weaponinfo[players.readyweapon].ammo])
++    if (!players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo])
+         return;
+ 
+     S_StartSound(players_mo, sfx_pistol);
+ 
+     P_NotSetMobjState(players_mo, S_PLAY_ATK2);
+-    players.ammo[weaponinfo[players.readyweapon].ammo]--;
++    players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo]--;
+ 
+-    P_SetPsprite(ps_flash, weaponinfo[players.readyweapon].flashstate + psp->state - &states[S_CHAIN1]);
++    P_SetPsprite(ps_flash, weaponinfo[players[consoleplayer].readyweapon].flashstate + psp->state - &states[S_CHAIN1]);
+ 
+     P_BulletSlope();
+ 
+-    P_GunShot(!players.refire);
++    P_GunShot(!players[consoleplayer].refire);
+ }
+ 
+ //
+@@ -706,17 +706,17 @@ void A_FireCGun(player_t *player,
+ //
+ void A_Light0(player_t *player, pspdef_t *psp)
+ {
+-    players.extralight = 0;
++    players[consoleplayer].extralight = 0;
+ }
+ 
+ void A_Light1(player_t *player, pspdef_t *psp)
+ {
+-    players.extralight = 1;
++    players[consoleplayer].extralight = 1;
+ }
+ 
+ void A_Light2(player_t *player, pspdef_t *psp)
+ {
+-    players.extralight = 2;
++    players[consoleplayer].extralight = 2;
+ }
+ 
+ //
+@@ -773,11 +773,11 @@ void P_SetupPsprites(void)
+     int i;
+ 
+     // remove all psprites
+-    players.psprites[ps_weapon].state = NULL;
+-    players.psprites[ps_flash].state = NULL;
++    players[consoleplayer].psprites[ps_weapon].state = NULL;
++    players[consoleplayer].psprites[ps_flash].state = NULL;
+ 
+     // spawn the gun
+-    players.pendingweapon = players.readyweapon;
++    players[consoleplayer].pendingweapon = players[consoleplayer].readyweapon;
+     P_BringUpWeapon();
+ }
+ 
+@@ -791,7 +791,7 @@ void P_MovePsprites(void)
+     pspdef_t *psp;
+     state_t *state;
+ 
+-    psp = &players.psprites[ps_weapon];
++    psp = &players[consoleplayer].psprites[ps_weapon];
+ 
+     // a null state means not active
+     if ((state = psp->state))
+@@ -822,6 +822,6 @@ void P_MovePsprites(void)
+         }
+     }
+ 
+-    players.psprites[ps_flash].sx = players.psprites[ps_weapon].sx;
+-    players.psprites[ps_flash].sy = players.psprites[ps_weapon].sy;
++    players[consoleplayer].psprites[ps_flash].sx = players[consoleplayer].psprites[ps_weapon].sx;
++    players[consoleplayer].psprites[ps_flash].sy = players[consoleplayer].psprites[ps_weapon].sy;
+ }
+diff --git a/FASTDOOM/p_saveg.c b/FASTDOOM/p_saveg.c
+index d86e554..c58cbf5 100644
+--- a/FASTDOOM/p_saveg.c
++++ b/FASTDOOM/p_saveg.c
+@@ -43,8 +43,8 @@ void P_ArchivePlayers(void)
+ 	PADSAVEP();
+ 
+ 	dest = (player_t *)save_p;
+-	CopyBytes(&players, dest, sizeof(player_t));
+-	//memcpy(dest, &players, sizeof(player_t));
++	CopyBytes(&players[consoleplayer], dest, sizeof(player_t));
++	//memcpy(dest, &players[consoleplayer], sizeof(player_t));
+ 	save_p += sizeof(player_t);
+ 	for (j = 0; j < NUMPSPRITES; j++)
+ 	{
+@@ -64,21 +64,21 @@ void P_UnArchivePlayers(void)
+ 
+ 	PADSAVEP();
+ 
+-	CopyBytes(save_p, &players, sizeof(player_t));
+-	//memcpy(&players, save_p, sizeof(player_t));
++	CopyBytes(save_p, &players[consoleplayer], sizeof(player_t));
++	//memcpy(&players[consoleplayer], save_p, sizeof(player_t));
+ 	save_p += sizeof(player_t);
+ 
+ 	// will be set when unarc thinker
+ 	players_mo = NULL;
+ 	players_mo = NULL;
+-	players.message = NULL;
+-	players.attacker = NULL;
++	players[consoleplayer].message = NULL;
++	players[consoleplayer].attacker = NULL;
+ 
+ 	for (j = 0; j < NUMPSPRITES; j++)
+ 	{
+-		if (players.psprites[j].state)
++		if (players[consoleplayer].psprites[j].state)
+ 		{
+-			players.psprites[j].state = &states[(int)players.psprites[j].state];
++			players[consoleplayer].psprites[j].state = &states[(int)players[consoleplayer].psprites[j].state];
+ 		}
+ 	}
+ }
+@@ -270,7 +270,7 @@ void P_UnArchiveThinkers(void)
+ 			mobj->target = NULL;
+ 			if (mobj->player)
+ 			{
+-				mobj->player = &players;
++				mobj->player = &players[consoleplayer];
+ 				mobj->player->mo = mobj;
+ 				players_mo = mobj;
+ 			}
+diff --git a/FASTDOOM/p_setup.c b/FASTDOOM/p_setup.c
+index 673446d..2624ee5 100644
+--- a/FASTDOOM/p_setup.c
++++ b/FASTDOOM/p_setup.c
+@@ -38,6 +38,10 @@
+ 
+ #include "doomstat.h"
+ #include "i_debug.h"
++#include "i_random.h"   // P_Random for bot scatter
++#include "fastmath.h"   // FRACBITS
++#include "bot_brain.h"  // bot_brain_init / bot_brain_decide
++#include "bot_remote.h" // optional serial-link round-trip variant
+ 
+ void P_SpawnMapThing(mapthing_t *mthing);
+ 
+@@ -561,6 +565,112 @@ void P_GroupLines(void)
+     }
+ }
+ 
++//
++// Bot dispatcher — per-tic host-side glue between mobjs and the brain.
++//
++// At each gametic, walks the registered bot mobjs, builds a small
++// `bot_perception_t` snapshot from world state, calls bot_brain_decide
++// (currently local; future: send/receive across the INMOS link to a
++// transputer node), then applies the returned bot_cmd_t to the mobj.
++// This is the seam the transputer integration plugs into — replacing
++// the body of bot_brain_decide and nothing else.
++
++#define MAX_BOTS 64
++static mobj_t           *bot_roster[MAX_BOTS];
++static bot_brain_state_t bot_state [MAX_BOTS];
++static int               bot_count = 0;
++
++void P_ClearBotRoster(void)
++{
++    bot_count = 0;
++}
++
++void P_RegisterBot(mobj_t *mo)
++{
++    if (bot_count >= MAX_BOTS) return;
++    bot_roster[bot_count] = mo;
++    bot_brain_init(&bot_state[bot_count], bot_count);
++    bot_count++;
++}
++
++void P_TickBots(void)
++{
++    int i;
++    if (!players[consoleplayer].mo) return;
++
++    for (i = 0; i < bot_count; i++)
++    {
++        mobj_t          *bot = bot_roster[i];
++        bot_perception_t per;
++        bot_cmd_t        cmd;
++        fixed_t          dx, dy;
++        angle_t          ang;
++        fixed_t          fwd_x, fwd_y, rt_x, rt_y;
++
++        if (!bot || bot->health <= 0) continue;
++
++        // --- Build perception snapshot (what would go over the link).
++        per.bot_x          = (short)(bot->x >> FRACBITS);
++        per.bot_y          = (short)(bot->y >> FRACBITS);
++        per.bot_angle_hi   = (short)(bot->angle >> 16);
++        per.health         = (short)bot->health;
++        per.damage_recent  = 0;     // M3: hook damage events
++        // Real LOS check via the engine's BSP-based sight test. This is
++        // what the brain's HUNT/ATTACK transitions key off — without it
++        // the bot stays in ROAM forever in DOS.
++        per.player_visible = P_CheckSight(bot, players[consoleplayer].mo) ? 1 : 0;
++        per.player_dx      = (short)((players[consoleplayer].mo->x - bot->x) >> FRACBITS);
++        per.player_dy      = (short)((players[consoleplayer].mo->y - bot->y) >> FRACBITS);
++
++        // --- The seam. Default: in-process FSM. With -remote on the
++        // CLI: serial-link round-trip to the t4 emulator on the host,
++        // identical wire format to the bench's brain_via_t4.py.
++        if (bot_remote_enabled)
++            bot_brain_decide_remote(&bot_state[i], &per, &cmd);
++        else
++            bot_brain_decide(&bot_state[i], &per, &cmd);
++
++        // --- Apply the cmd to the mobj. Mirrors what P_MovePlayer
++        // does for a ticcmd, but written directly to momentum/angle
++        // because these mobjs have no player_t backing them.
++        bot->angle += ((angle_t)cmd.angleturn) << 16;
++        ang = bot->angle >> ANGLETOFINESHIFT;
++        fwd_x = finecosine[ang];
++        fwd_y = finesine[ang];
++        // Strafe basis = facing rotated +90° → (sin, -cos).
++        rt_x  = finesine[ang];
++        rt_y  = -finecosine[ang];
++
++        // forwardmove/sidemove in ticcmd units (~+50 ~ "run") scaled
++        // up enough that one tic's impulse beats DOOM's friction —
++        // earlier <<8 came out to ~0.2 units/tic and friction ate
++        // it before the next brain decision. <<12 gives ~3 units/tic
++        // which compounds into a visible walk over ~5-10 tics.
++        bot->momx += FixedMul((fixed_t)cmd.forwardmove << 12, fwd_x);
++        bot->momy += FixedMul((fixed_t)cmd.forwardmove << 12, fwd_y);
++        bot->momx += FixedMul((fixed_t)cmd.sidemove    << 12, rt_x);
++        bot->momy += FixedMul((fixed_t)cmd.sidemove    << 12, rt_y);
++
++        // Fire intent: visible muzzle puff in front of the bot. Real
++        // hitscan needs a player_t in many call paths, so this stays
++        // cosmetic for now; M2 swaps to P_SpawnMissile or LineAttack
++        // once we have a target-pick from the brain.
++        if (cmd.buttons & 1)
++        {
++            fixed_t px = bot->x + FixedMul(48 << FRACBITS, fwd_x);
++            fixed_t py = bot->y + FixedMul(48 << FRACBITS, fwd_y);
++            P_SpawnMobj(px, py, bot->z + (32 << FRACBITS), MT_PUFF);
++        }
++
++        // Soft cap momentum so bots can't accumulate into rocket sleds.
++        if (bot->momx >  (16<<FRACBITS)) bot->momx =  (16<<FRACBITS);
++        if (bot->momx < -(16<<FRACBITS)) bot->momx = -(16<<FRACBITS);
++        if (bot->momy >  (16<<FRACBITS)) bot->momy =  (16<<FRACBITS);
++        if (bot->momy < -(16<<FRACBITS)) bot->momy = -(16<<FRACBITS);
++    }
++}
++
++
+ //
+ // P_SetupLevel
+ //
+@@ -576,12 +686,12 @@ void P_SetupLevel(int episode,
+     totalkills = totalitems = totalsecret = 0;
+     wminfo.partime = 180;
+ 
+-    players.killcount = players.secretcount = players.itemcount = 0;
++    players[consoleplayer].killcount = players[consoleplayer].secretcount = players[consoleplayer].itemcount = 0;
+ 
+     // Initial height of PointOfView
+     // will be set by player think.
+-    players.viewz = 1;
+-    players.prevviewz = 1;
++    players[consoleplayer].viewz = 1;
++    players[consoleplayer].prevviewz = 1;
+ 
+     // Make sure all sounds are stopped before Z_FreeTags.
+     S_Start();
+@@ -626,13 +736,82 @@ void P_SetupLevel(int episode,
+     rejectmatrix = W_CacheLumpNum(lumpnum + ML_REJECT, PU_LEVEL);
+     P_GroupLines();
+ 
++    // Reset deathmatch-start collector before P_LoadThings appends to it.
++    deathmatch_p = deathmatchstarts;
++
+     P_LoadThings(lumpnum + ML_THINGS);
+ 
++    // Deathmatch spawning. P_SpawnMapThing(type 1) already spawned the
++    // consoleplayer at the single-player start; relocate it to a DM
++    // start, then spawn every other playeringame slot fresh at a DM
++    // start. Phase D's Shim A controls those slots via netcmds.
++    if (deathmatch && deathmatch_p > deathmatchstarts)
++    {
++        int pn;
++        for (pn = 0; pn < MAXPLAYERS; pn++)
++        {
++            if (!playeringame[pn])
++                continue;
++            P_DeathMatchSpawnPlayer(pn);
++        }
++    }
++
+     // set up world state
+     P_SpawnSpecials();
+ 
+     // preload graphics
+     R_PrecacheLevel();
++
++    P_ClearBotRoster();
++
++    // --- Random-walk bots (-bots N) ---------------------------------
++    // For demoing the deathmatch direction without the full ticcmd
++    // injection plumbing (M4 work): scatter N MT_POSSESSED ("zombieman",
++    // green-marine sprite) around the player start, point each at the
++    // player and prime the chase threshold so they immediately roam.
++    // Visible in the auto-running DEMO1 because P_SetupLevel runs for
++    // demo levels too. Will desync the recorded demo's enemy positions
++    // — intentional, the goal is "see bots", not preserve playback.
++    {
++        int botsP = M_CheckParm("-bots");
++        if (botsP && botsP < myargc - 1 && players[consoleplayer].mo)
++        {
++            int wanted = atoi(myargv[botsP + 1]);
++            int i;
++            if (wanted > 64) wanted = 64;   // sanity cap
++            for (i = 0; i < wanted; i++)
++            {
++                int ox, oy;
++                mobj_t *bot;
++                fixed_t bx, by;
++                // Tight ring 128-384 units around the player so all 10
++                // are within the same room as the player and visible at
++                // a glance. Signed offsets give a roughly even cardinal
++                // spread without needing sin/cos tables.
++                ox = 128 + ((int)((unsigned)P_Random)) ;   // 128..383
++                oy = 128 + ((int)((unsigned)P_Random)) ;
++                if (((unsigned)P_Random) & 1) ox = -ox;
++                if (((unsigned)P_Random) & 1) oy = -oy;
++                bx = players[consoleplayer].mo->x + ((fixed_t)ox << FRACBITS);
++                by = players[consoleplayer].mo->y + ((fixed_t)oy << FRACBITS);
++                // MT_PLAYER = the green DOOM-Guy sprite the user expects
++                // when they say "marine". Spawned without a player_t so
++                // they idle as visible 3D mannequins (no AI, no input).
++                // mobj_t.player stays NULL — P_MobjThinker is null-safe
++                // on that field.
++                bot = P_SpawnMobj(bx, by, ONFLOORZ, MT_PLAYER);
++                if (!bot) continue;
++                bot->angle  = (angle_t)((unsigned)P_Random) << 24;
++                bot->target = NULL;
++                // Register the bot with the brain dispatcher. From here
++                // on, P_TickBots() (called from P_Ticker) feeds this
++                // mobj a fresh ticcmd every gametic — same code path
++                // that will eventually carry packets across the INMOS
++                // link to the transputer cluster.
++                P_RegisterBot(bot);
++            }
++        }
++    }
+ }
+ 
+ //
+diff --git a/FASTDOOM/p_spec.c b/FASTDOOM/p_spec.c
+index 64d7e2c..80f7cdf 100644
+--- a/FASTDOOM/p_spec.c
++++ b/FASTDOOM/p_spec.c
+@@ -879,14 +879,14 @@ void P_PlayerInSpecialSector(void)
+ 	{
+ 	case 5:
+ 		// HELLSLIME DAMAGE
+-		if (!players.powers[pw_ironfeet])
++		if (!players[consoleplayer].powers[pw_ironfeet])
+ 			if (!(leveltime & 0x1f))
+ 				P_DamageMobj2(players_mo, 10);
+ 		break;
+ 
+ 	case 7:
+ 		// NUKAGE DAMAGE
+-		if (!players.powers[pw_ironfeet])
++		if (!players[consoleplayer].powers[pw_ironfeet])
+ 			if (!(leveltime & 0x1f))
+ 				P_DamageMobj2(players_mo, 5);
+ 		break;
+@@ -894,7 +894,7 @@ void P_PlayerInSpecialSector(void)
+ 		// SUPER HELLSLIME DAMAGE
+ 	case 4:
+ 		// STROBE HURT
+-		if (!players.powers[pw_ironfeet] || (P_Random_LessThan5))
++		if (!players[consoleplayer].powers[pw_ironfeet] || (P_Random_LessThan5))
+ 		{
+ 			if (!(leveltime & 0x1f))
+ 				P_DamageMobj2(players_mo, 20);
+@@ -903,18 +903,18 @@ void P_PlayerInSpecialSector(void)
+ 
+ 	case 9:
+ 		// SECRET SECTOR
+-		players.secretcount++;
++		players[consoleplayer].secretcount++;
+ 		sector->special = 0;
+ 		break;
+ 
+ 	case 11:
+ 		// EXIT SUPER DAMAGE! (for E1M8 finale)
+-		players.cheats &= ~CF_GODMODE;
++		players[consoleplayer].cheats &= ~CF_GODMODE;
+ 
+ 		if (!(leveltime & 0x1f))
+ 			P_DamageMobj2(players_mo, 20);
+ 
+-		if (players.health <= 10)
++		if (players[consoleplayer].health <= 10)
+ 			G_ExitLevel();
+ 		break;
+ 	};
+diff --git a/FASTDOOM/p_tick.c b/FASTDOOM/p_tick.c
+index bd4bec4..93a8518 100644
+--- a/FASTDOOM/p_tick.c
++++ b/FASTDOOM/p_tick.c
+@@ -83,12 +83,23 @@ void P_Ticker(void)
+     int i;
+ 
+     // run the tic, pause if in menu and at least one tic has been run
+-    if (paused || (menuactive && !demoplayback && players.viewz != 1))
++    if (paused || (menuactive && !demoplayback && players[consoleplayer].viewz != 1))
+         return;
+ 
+-    P_PlayerThink();
++    // Phase C: think every player in the session. Non-self slots
++    // receive zero ticcmds from the I_NetCmd stub so they stand
++    // still until Shim A (Phase D) wires real cmds.
++    for (i = 0; i < MAXPLAYERS; i++)
++    {
++        if (playeringame[i])
++            P_PlayerThink(i);
++    }
+ 
+     P_RunThinkers();
++    // Bot dispatcher runs AFTER the standard thinkers so bot momentum
++    // we apply this tic is what XYMovement sees next tic. The brain
++    // call inside is the host↔transputer seam (see bot_brain.h).
++    P_TickBots();
+     P_UpdateSpecials();
+ 
+     // for par times
+diff --git a/FASTDOOM/p_tick.h b/FASTDOOM/p_tick.h
+index bc94067..2ca0209 100644
+--- a/FASTDOOM/p_tick.h
++++ b/FASTDOOM/p_tick.h
+@@ -21,7 +21,7 @@
+ 
+ // Called by C_Ticker,
+ // can call G_PlayerExited.
+-// Carries out all thinking of monsters and players.
++// Carries out all thinking of monsters and players[consoleplayer].
+ void P_Ticker(void);
+ 
+ #endif
+diff --git a/FASTDOOM/p_user.c b/FASTDOOM/p_user.c
+index 6a3fa7a..edd5885 100644
+--- a/FASTDOOM/p_user.c
++++ b/FASTDOOM/p_user.c
+@@ -17,15 +17,47 @@
+ //	Bobbing POV/weapon, movement.
+ //	Pending weapon.
+ //
++// Phase C refactor: per-player think functions take a slot index so
++// G_Ticker can iterate playeringame[]. players_mo is still maintained
++// as a slot-0/displayplayer alias for the renderer + special-sector
++// path (those layers still single-thread on the local player).
++//
+ 
+ #include "doomdef.h"
+ #include "d_event.h"
+ #include "options.h"
+ #include "p_local.h"
+ #include "i_debug.h"
++#include "i_random.h"
++#include "s_sound.h"
++#include "sounds.h"
+ 
+ #include "doomstat.h"
+ 
++// Phase G: bot weapon fallback. The whole pspr / weaponinfo path is
++// hardcoded to consoleplayer in FastDoom, so bots can't fire through it.
++// When a bot's ticcmd has BT_ATTACK we just do a direct P_LineAttack
++// from its mobj — same effect, no psprite required.
++#define BOT_FIRE_COOLDOWN 14
++#define BOT_BULLET_DAMAGE 10
++static short bot_fire_cd[MAXPLAYERS];
++
++static void bot_fire(int playernum, mobj_t *mo)
++{
++	angle_t an;
++	fixed_t slope;
++	int dmg;
++	int spread;
++	an = mo->angle;
++	slope = P_AimLineAttack(mo, an, MISSILERANGE);
++	// Small spread so the bot isn't a hitscan sniper.
++	spread = P_Random_Minus_P_Random << 18;
++	an += spread;
++	dmg = BOT_BULLET_DAMAGE + (P_Random_And3 << 1);
++	P_LineAttack(mo, an, MISSILERANGE, slope, dmg);
++	S_StartSound(mo, sfx_pistol);
++}
++
+ // Index of the special effects (INVUL inverse) map.
+ #define INVERSECOLORMAP 32
+ 
+@@ -40,274 +72,302 @@ byte onground;
+ 
+ //
+ // P_Thrust
+-// Moves the given origin along a given angle.
++// Moves the given mobj along a given angle.
+ //
+-void P_Thrust(angle_t angle, fixed_t move)
++void P_Thrust(mobj_t *mo, angle_t angle, fixed_t move)
+ {
+ 	angle >>= ANGLETOFINESHIFT;
+ 
+-	players_mo->momx += FixedMulEDX(move, finecosine[angle]);
+-	players_mo->momy += FixedMulEDX(move, finesine[angle]);
++	mo->momx += FixedMulEDX(move, finecosine[angle]);
++	mo->momy += FixedMulEDX(move, finesine[angle]);
+ }
+ 
+ //
+ // P_CalcHeight
+-// Calculate the walking / running height adjustment
++// Calculate the walking / running height adjustment.
++// Only updates viewz on the local (displayplayer) — remote slots have
++// no view of their own. We still bob/squat their player_t state.
+ //
+-void P_CalcHeight(void)
++void P_CalcHeight(int playernum)
+ {
+ 	int angle;
+ 	fixed_t bob;
++	player_t *p = &players[playernum];
++	mobj_t *mo = p->mo;
++
++	p->bob = FixedMulSquare(mo->momx) + FixedMulSquare(mo->momy);
++	p->bob >>= 2;
++	if (p->bob > MAXBOB)
++		p->bob = MAXBOB;
+ 
+-	// Regular movement bobbing
+-	// (needs to be calculated for gun swing
+-	// even if not on ground)
+-	// OPTIMIZE: tablify angle
+-	// Note: a LUT allows for effects
+-	//  like a ramp with low health.
+-
+-	players.bob = FixedMulSquare(players_mo->momx) + FixedMulSquare(players_mo->momy);
+-	players.bob >>= 2;
+-	if (players.bob > MAXBOB)
+-		players.bob = MAXBOB;
+ 	if (!onground)
+ 	{
+-		players.viewz = players_mo->z + VIEWHEIGHT;
+-
+-		if (players.viewz > players_mo->ceilingz - 4 * FRACUNIT)
+-			players.viewz = players_mo->ceilingz - 4 * FRACUNIT;
+-
+-		players.viewz = players_mo->z + players.viewheight;
++		p->viewz = mo->z + VIEWHEIGHT;
++		if (p->viewz > mo->ceilingz - 4 * FRACUNIT)
++			p->viewz = mo->ceilingz - 4 * FRACUNIT;
++		p->viewz = mo->z + p->viewheight;
+ 		return;
+ 	}
+ 
+ 	angle = Mul409(leveltime) & FINEMASK;
+-	bob = FixedMulEDX(players.bob / 2, finesine[angle]);
++	bob = FixedMulEDX(p->bob / 2, finesine[angle]);
+ 
+-	// move viewheight
+-	if (players.playerstate == PST_LIVE)
++	if (p->playerstate == PST_LIVE)
+ 	{
+-		players.viewheight += players.deltaviewheight;
++		p->viewheight += p->deltaviewheight;
+ 
+-		if (players.viewheight > VIEWHEIGHT)
++		if (p->viewheight > VIEWHEIGHT)
+ 		{
+-			players.viewheight = VIEWHEIGHT;
+-			players.deltaviewheight = 0;
++			p->viewheight = VIEWHEIGHT;
++			p->deltaviewheight = 0;
+ 		}
+-		else if (players.viewheight < VIEWHEIGHT / 2)
++		else if (p->viewheight < VIEWHEIGHT / 2)
+ 		{
+-			players.viewheight = VIEWHEIGHT / 2;
+-			if (players.deltaviewheight <= 0)
+-				players.deltaviewheight = 1;
++			p->viewheight = VIEWHEIGHT / 2;
++			if (p->deltaviewheight <= 0)
++				p->deltaviewheight = 1;
+ 		}
+ 
+-		if (players.deltaviewheight)
++		if (p->deltaviewheight)
+ 		{
+-			players.deltaviewheight += FRACUNIT / 4;
+-			if (!players.deltaviewheight)
+-				players.deltaviewheight = 1;
++			p->deltaviewheight += FRACUNIT / 4;
++			if (!p->deltaviewheight)
++				p->deltaviewheight = 1;
+ 		}
+ 	}
+-	players.viewz = players_mo->z + players.viewheight + bob;
+-
+-	if (players.viewz > players_mo->ceilingz - 4 * FRACUNIT)
+-		players.viewz = players_mo->ceilingz - 4 * FRACUNIT;
++	p->viewz = mo->z + p->viewheight + bob;
++	if (p->viewz > mo->ceilingz - 4 * FRACUNIT)
++		p->viewz = mo->ceilingz - 4 * FRACUNIT;
+ }
+ 
+ //
+ // P_MovePlayer
+ //
+-void P_MovePlayer(void)
+-{
+-	ticcmd_t *cmd;
++extern void shim_trace_log(const char *tag, int slot,
++                           int a, int b, int c, int d, int e, int f, int g, int h);
+ 
+-	cmd = &players.cmd;
+-	players_mo->angle += cmd->angleturn;
++void P_MovePlayer(int playernum)
++{
++	player_t *p = &players[playernum];
++	mobj_t *mo = p->mo;
++	ticcmd_t *cmd = &p->cmd;
++
++	if (playernum != consoleplayer) {
++		shim_trace_log("P_MOVE", playernum,
++		               cmd->forwardmove, cmd->sidemove, cmd->angleturn,
++		               cmd->buttons,
++		               mo->x >> 16, mo->y >> 16, mo->angle >> 16, 0);
++	}
++	mo->angle += cmd->angleturn;
+ 
+-	// Do not let the player control movement
+-	//  if not onground.
+-	onground = (players_mo->z <= players_mo->floorz);
++	// Do not let the player control movement if not onground.
++	onground = (mo->z <= mo->floorz);
+ 
+ 	if (onground)
+ 	{
+ 		if (cmd->forwardmove)
+-			P_Thrust(players_mo->angle, cmd->forwardmove);
++			P_Thrust(mo, mo->angle, cmd->forwardmove);
+ 
+ 		if (cmd->sidemove)
+-			P_Thrust(players_mo->angle - ANG90, cmd->sidemove);
++			P_Thrust(mo, mo->angle - ANG90, cmd->sidemove);
+ 	}
+ 
+-	if ((cmd->forwardmove || cmd->sidemove) && players_mo->state == &states[S_PLAY])
+-	{
+-		P_NotSetMobjState(players_mo, S_PLAY_RUN1);
+-	}
++	if ((cmd->forwardmove || cmd->sidemove) && mo->state == &states[S_PLAY])
++		P_NotSetMobjState(mo, S_PLAY_RUN1);
+ }
+ 
+ //
+ // P_DeathThink
+-// Fall on your face when dying.
+-// Decrease POV height to floor height.
+ //
+ #define ANG5 (ANG90 / 18)
+ 
+-void P_DeathThink(void)
++void P_DeathThink(int playernum)
+ {
+ 	angle_t angle;
+ 	angle_t delta;
++	player_t *p = &players[playernum];
++	mobj_t *mo = p->mo;
+ 
+-	P_MovePsprites();
++	// Psprites are consoleplayer-only in FastDoom; running them for a
++	// dead bot would corrupt the local weapon state.
++	if (playernum == consoleplayer)
++		P_MovePsprites();
+ 
+-	// fall to the ground
+-	if (players.viewheight > 6 * FRACUNIT)
+-		players.viewheight -= FRACUNIT;
+-	else if (players.viewheight < 6 * FRACUNIT)
+-		players.viewheight = 6 * FRACUNIT;
++	if (p->viewheight > 6 * FRACUNIT)
++		p->viewheight -= FRACUNIT;
++	else if (p->viewheight < 6 * FRACUNIT)
++		p->viewheight = 6 * FRACUNIT;
+ 
+-	players.deltaviewheight = 0;
+-	onground = (players_mo->z <= players_mo->floorz);
+-	P_CalcHeight();
++	p->deltaviewheight = 0;
++	onground = (mo->z <= mo->floorz);
++	P_CalcHeight(playernum);
+ 
+-	if (players.attacker && players.attacker != players_mo)
++	if (p->attacker && p->attacker != mo)
+ 	{
+-		angle = R_PointToAngle2(players_mo->x,
+-								players_mo->y,
+-								players.attacker->x,
+-								players.attacker->y);
++		angle = R_PointToAngle2(mo->x, mo->y,
++								p->attacker->x, p->attacker->y);
+ 
+-		delta = angle - players_mo->angle;
++		delta = angle - mo->angle;
+ 		if (delta < ANG5 || delta > (unsigned)-ANG5)
+ 		{
+-			// Looking at killer,
+-			//  so fade damage flash down.
+-			players_mo->angle = angle;
+-			players.damagecount -= players.damagecount != 0;
++			mo->angle = angle;
++			p->damagecount -= p->damagecount != 0;
+ 		}
+ 		else if (delta < ANG180)
+-			players_mo->angle += ANG5;
++			mo->angle += ANG5;
+ 		else
+-			players_mo->angle -= ANG5;
++			mo->angle -= ANG5;
+ 	}
+ 	else
+-		players.damagecount -= players.damagecount != 0;
++		p->damagecount -= p->damagecount != 0;
+ 
+-	if (players.cmd.buttons & BT_USE)
+-		players.playerstate = PST_REBORN;
++	if (p->cmd.buttons & BT_USE)
++		p->playerstate = PST_REBORN;
+ }
+ 
+ //
+ // P_PlayerThink
+ //
+-void P_PlayerThink(void)
++void P_PlayerThink(int playernum)
+ {
+ 	ticcmd_t *cmd;
+ 	weapontype_t newweapon;
++	player_t *p = &players[playernum];
++	mobj_t *mo = p->mo;
++
++	// Until P_SpawnPlayer wires every slot's mo (Phase C.2), tolerate
++	// a NULL mo by skipping. Defensive — should never trigger after
++	// P_SetupLevel completes.
++	if (!mo)
++		return;
++
++	cmd = &p->cmd;
+ 
+ 	// chain saw run forward
+-	cmd = &players.cmd;
+-	if (players_mo->flags & MF_JUSTATTACKED)
++	if (mo->flags & MF_JUSTATTACKED)
+ 	{
+ 		cmd->angleturn = 0;
+ 		cmd->forwardmove = (0xc800 / 512) << 11;
+ 		cmd->sidemove = 0;
+-		players_mo->flags &= ~MF_JUSTATTACKED;
++		mo->flags &= ~MF_JUSTATTACKED;
+ 	}
+ 
+-	if (players.playerstate == PST_DEAD)
++	if (p->playerstate == PST_DEAD)
+ 	{
+-		P_DeathThink();
++		P_DeathThink(playernum);
+ 		return;
+ 	}
+ 
+-	// Move around.
+-	// Reactiontime is used to prevent movement
+-	//  for a bit after a teleport.
+-	if (players_mo->reactiontime)
+-		players_mo->reactiontime--;
++	if (mo->reactiontime)
++		mo->reactiontime--;
+ 	else
+-		P_MovePlayer();
+-
+-	P_CalcHeight();
++		P_MovePlayer(playernum);
+ 
+-	if (players_mo->subsector->sector->special)
+-		P_PlayerInSpecialSector();
++	P_CalcHeight(playernum);
+ 
+-	// Check for weapon change.
++	// Special-sector / use-line / psprite globals still read from
++	// players_mo. We update players_mo here so the local player's
++	// special-sector damage etc. still works. Remote slots skip these.
++	if (playernum == consoleplayer)
++	{
++		players_mo = mo;
++		if (mo->subsector->sector->special)
++			P_PlayerInSpecialSector();
++	}
+ 
+ 	// A special event has no other buttons.
+ 	if (cmd->buttons & BT_SPECIAL)
+ 		cmd->buttons = 0;
+ 
++	// Phase F: hearing. Any player pressing fire produces an audible
++	// event other bots may use to seek without LOS. We don't gate on
++	// weapon type — fist swings are quiet but recording them costs
++	// nothing and the brain ignores hearing inside attack range anyway.
++	if (cmd->buttons & BT_ATTACK)
++		p->last_fire_tic = leveltime;
++
++	// Phase G: bots fire via direct hitscan (their psprite chain is
++	// consoleplayer-only). Cooldown is per-slot, decremented every tic.
++	if (playernum != consoleplayer)
++	{
++		if (bot_fire_cd[playernum] > 0)
++			bot_fire_cd[playernum]--;
++		if ((cmd->buttons & BT_ATTACK) && bot_fire_cd[playernum] == 0)
++		{
++			bot_fire(playernum, mo);
++			bot_fire_cd[playernum] = BOT_FIRE_COOLDOWN;
++		}
++	}
++
+ 	if (cmd->buttons & BT_CHANGE)
+ 	{
+-		// The actual changing of the weapon is done
+-		//  when the weapon psprite can do it
+-		//  (read: not in the middle of an attack).
+ 		newweapon = (cmd->buttons & BT_WEAPONMASK) >> BT_WEAPONSHIFT;
+ 
+-		if (newweapon == wp_fist && players.weaponowned[wp_chainsaw] && !(players.readyweapon == wp_chainsaw && players.powers[pw_strength]))
++		if (newweapon == wp_fist && p->weaponowned[wp_chainsaw]
++			&& !(p->readyweapon == wp_chainsaw && p->powers[pw_strength]))
+ 		{
+ 			newweapon = wp_chainsaw;
+ 		}
+ 
+-		if (gamemode == commercial && newweapon == wp_shotgun && players.weaponowned[wp_supershotgun] && players.readyweapon != wp_supershotgun)
++		if (gamemode == commercial && newweapon == wp_shotgun
++			&& p->weaponowned[wp_supershotgun]
++			&& p->readyweapon != wp_supershotgun)
+ 		{
+ 			newweapon = wp_supershotgun;
+ 		}
+ 
+-		if (players.weaponowned[newweapon] && newweapon != players.readyweapon)
++		if (p->weaponowned[newweapon] && newweapon != p->readyweapon)
+ 		{
+-			// Do not go to plasma or BFG in shareware,
+-			//  even if cheated.
+ 			if ((newweapon != wp_plasma && newweapon != wp_bfg) || gamemode != shareware)
+-			{
+-				players.pendingweapon = newweapon;
+-			}
++				p->pendingweapon = newweapon;
+ 		}
+ 	}
+ 
+-	// check for use
++	// check for use — only console player can press USE on lines for
++	// now; bots can request use via cmd->buttons but P_UseLines uses
++	// players_mo. Phase E may refactor or just gate this.
+ 	if (cmd->buttons & BT_USE)
+ 	{
+-		if (!players.usedown)
++		if (!p->usedown)
+ 		{
+-			P_UseLines();
+-			players.usedown = true;
++			if (playernum == consoleplayer)
++				P_UseLines();
++			p->usedown = true;
+ 		}
+ 	}
+ 	else
+-		players.usedown = false;
+-
+-	// cycle psprites
+-	P_MovePsprites();
+-
+-	// Counters, time dependend power ups.
++		p->usedown = false;
+ 
+-	// Strength counts up to diminish fade.
++	// Psprites are per-player but the global p_pspr functions read
++	// players_mo/players[consoleplayer]. Only run for the local view.
++	if (playernum == consoleplayer)
++		P_MovePsprites();
+ 
+-	players.powers[pw_strength] += players.powers[pw_strength] != 0;
+-	players.powers[pw_invulnerability] -= players.powers[pw_invulnerability] != 0;
++	// Counters, time-dependent powerups.
++	p->powers[pw_strength] += p->powers[pw_strength] != 0;
++	p->powers[pw_invulnerability] -= p->powers[pw_invulnerability] != 0;
+ 
+-	if (players.powers[pw_invisibility])
+-		if (!--players.powers[pw_invisibility])
+-			players_mo->flags &= ~MF_SHADOW;
++	if (p->powers[pw_invisibility])
++		if (!--p->powers[pw_invisibility])
++			mo->flags &= ~MF_SHADOW;
+ 
+-	players.powers[pw_infrared] -= players.powers[pw_infrared] != 0;
+-	players.powers[pw_ironfeet] -= players.powers[pw_ironfeet] != 0;
+-	players.damagecount -= players.damagecount != 0;
+-	players.bonuscount -= players.bonuscount != 0;
++	p->powers[pw_infrared] -= p->powers[pw_infrared] != 0;
++	p->powers[pw_ironfeet] -= p->powers[pw_ironfeet] != 0;
++	p->damagecount -= p->damagecount != 0;
++	p->bonuscount -= p->bonuscount != 0;
+ 
+-	// Handling colormaps.
+-	if (players.powers[pw_invulnerability])
++	// Colormaps (only affects rendering, which uses consoleplayer).
++	if (p->powers[pw_invulnerability])
+ 	{
+-		if (players.powers[pw_invulnerability] > 4 * 32 || (players.powers[pw_invulnerability] & 8))
+-			players.fixedcolormap = INVERSECOLORMAP;
++		if (p->powers[pw_invulnerability] > 4 * 32 || (p->powers[pw_invulnerability] & 8))
++			p->fixedcolormap = INVERSECOLORMAP;
+ 		else
+-			players.fixedcolormap = 0;
++			p->fixedcolormap = 0;
+ 	}
+-	else if (players.powers[pw_infrared])
++	else if (p->powers[pw_infrared])
+ 	{
+-		players.fixedcolormap = players.powers[pw_infrared] > 4 * 32 || (players.powers[pw_infrared] & 8); // almost full bright
++		p->fixedcolormap = p->powers[pw_infrared] > 4 * 32 || (p->powers[pw_infrared] & 8);
+ 	}
+ 	else
+-		players.fixedcolormap = 0;
++		p->fixedcolormap = 0;
+ }
+diff --git a/FASTDOOM/r_draw.c b/FASTDOOM/r_draw.c
+index ad16231..fa91780 100644
+--- a/FASTDOOM/r_draw.c
++++ b/FASTDOOM/r_draw.c
+@@ -128,6 +128,115 @@ byte *dc_source;
+ 
+ byte dc_color = 0;
+ 
++// Wireframe mode: draw only top/bottom edge pixels of each wall column,
++// skip floor/ceiling span draws entirely. Sprites are untouched.
++// Active only for linear 8bpp framebuffer targets.
++#if defined(MODE_13H) || defined(MODE_VBE2) || defined(MODE_VBE2_DIRECT)
++byte wireframe_color = 100; // mid-gray ramp in DOOM palette
++
++// Track previous-column geometry so we can paint VERTICAL edges (wall
++// step bridges and the left edge of every new visible segment). Without
++// this the wireframe shows only horizontal top/bottom lines per column.
++static int wf_prev_x  = -32768;
++static int wf_prev_yl = 0;
++static int wf_prev_yh = 0;
++
++static void wf_putpx(int x, int y)
++{
++#if defined(USE_BACKBUFFER)
++    *(ylookup[y] + columnofs[x]) = wireframe_color;
++#else
++    *(destview + MulScreenWidth(y) + x) = wireframe_color;
++#endif
++}
++
++static void wf_vbar(int x, int y0, int y1)
++{
++    int y;
++    if (y0 > y1) { y = y0; y0 = y1; y1 = y; }
++    for (y = y0; y <= y1; y++)
++        wf_putpx(x, y);
++}
++
++// Cap for full-column vertical fills. Skies, close-up walls that fill
++// the screen, and distant cluttered geometry all hit MANY non-adjacent
++// columns; if we drew their entire height every time, adjacent verticals
++// fuse into solid gray "wall artefacts". Capping the height ensures
++// only normal-scale wall ends emit visible vertical-edge markers.
++#define WF_VBAR_MAX 90
++
++void R_DrawColumnWireframe(void)
++{
++    int h_curr, h_prev;
++
++    if (dc_yl > dc_yh)
++        return;
++
++    // Horizontal edges: top + bottom pixel of this wall column. Adjacent
++    // columns' pixels form the wall's silhouette over the floor/ceiling.
++    wf_putpx(dc_x, dc_yl);
++    if (dc_yh != dc_yl)
++        wf_putpx(dc_x, dc_yh);
++
++    h_curr = dc_yh - dc_yl;
++
++    // Segment boundary detection: BSP renders walls left-to-right within
++    // a seg, then jumps to the next visible seg. A non-adjacent column
++    // (wf_prev_x != dc_x - 1) marks the gap. Paint a vertical line at
++    // BOTH the previous column (right edge of the prior seg) and the
++    // current column (left edge of the new seg) — but cap the height so
++    // we don't fill the screen with verticals when many tall narrow
++    // segments stack (which produces the "gray wall" artefact at the
++    // spawn point looking through a doorway).
++    if (wf_prev_x != dc_x - 1 && wf_prev_x >= 0)
++    {
++        h_prev = wf_prev_yh - wf_prev_yl;
++        if (h_prev > 1 && h_prev < WF_VBAR_MAX)
++            wf_vbar(wf_prev_x, wf_prev_yl, wf_prev_yh);
++        if (h_curr > 1 && h_curr < WF_VBAR_MAX)
++            wf_vbar(dc_x, dc_yl, dc_yh);
++    }
++
++    wf_prev_x  = dc_x;
++    wf_prev_yl = dc_yl;
++    wf_prev_yh = dc_yh;
++}
++
++void R_DrawSpanWireframe(void)
++{
++    // floors/ceilings: render nothing in wireframe mode
++}
++
++// Shaded-gray column: fill the whole column with one gray, shaded by dc_colormap
++// (so walls darken with distance/light). Floors/ceilings still skipped.
++byte gray_color = 100; // mid gray ramp in DOOM palette
++void R_DrawColumnGray(void)
++{
++    int count;
++    byte *dest;
++    byte shade;
++    if (dc_yl > dc_yh)
++        return;
++    count = dc_yh - dc_yl + 1;
++    shade = dc_colormap[gray_color];
++#if defined(USE_BACKBUFFER)
++    dest = ylookup[dc_yl] + columnofs[dc_x];
++    while (count--)
++    {
++        *dest = shade;
++        dest += SCREENWIDTH;
++    }
++#else
++    dest = destview + MulScreenWidth(dc_yl) + dc_x;
++    while (count--)
++    {
++        *dest = shade;
++        dest += SCREENWIDTH;
++    }
++#endif
++}
++#endif
++
+ #if defined(MODE_VBE2_DIRECT)
+ void R_DrawFuzzColumnFlatSaturnVBE2(void)
+ {
+diff --git a/FASTDOOM/r_draw.h b/FASTDOOM/r_draw.h
+index 2da6393..0d08b84 100644
+--- a/FASTDOOM/r_draw.h
++++ b/FASTDOOM/r_draw.h
+@@ -254,6 +254,14 @@ void R_DrawSpan386SX(void);
+ void R_DrawSpanLow386SX(void);
+ void R_DrawSpanPotato386SX(void);
+ 
++#if defined(MODE_13H) || defined(MODE_VBE2) || defined(MODE_VBE2_DIRECT)
++extern byte wireframe_color;
++extern byte gray_color;
++void R_DrawColumnWireframe(void);
++void R_DrawSpanWireframe(void);
++void R_DrawColumnGray(void);
++#endif
++
+ void R_DrawSpanFlat(void);
+ void R_DrawSpanFlatLow(void);
+ void R_DrawSpanFlatPotato(void);
+diff --git a/FASTDOOM/r_main.c b/FASTDOOM/r_main.c
+index 4a66a66..36e7ec1 100644
+--- a/FASTDOOM/r_main.c
++++ b/FASTDOOM/r_main.c
+@@ -23,6 +23,8 @@
+ #include <math.h>
+ #include <conio.h>
+ #include "options.h"
++#include "fastmath.h"
++#include "v_video.h"
+ #include "doomdef.h"
+ #include "doomstat.h"
+ #include "d_net.h"
+@@ -3090,6 +3092,21 @@ void R_ExecuteSetViewSize(void)
+ 
+     R_PatchCode();
+ 
++#if defined(MODE_13H) || defined(MODE_VBE2) || defined(MODE_VBE2_DIRECT)
++    if (wireframe)
++    {
++        colfunc = R_DrawColumnWireframe;
++        spanfunc = R_DrawSpanWireframe;
++        skyfunc = R_DrawColumnWireframe;
++    }
++    else if (graycolumns)
++    {
++        colfunc = R_DrawColumnGray;
++        spanfunc = R_DrawSpanWireframe; // empty: no floors/ceilings
++        skyfunc = R_DrawColumnGray;
++    }
++#endif
++
+     // I put this here so I could see which functions were having rendering
+     // problems. Leaving it here for demonstration purposes.
+ #if (DEBUG_ENABLED == 1)
+@@ -3183,7 +3200,7 @@ void R_SetupFrame(void)
+         viewx = FixedInterpolate(players_mo->prevx, players_mo->x, interpolation_weight);
+         viewy = FixedInterpolate(players_mo->prevy, players_mo->y, interpolation_weight);
+         viewangle = (players_mo)->prevangle + ((((signed)(players_mo)->angle - (signed)(players_mo)->prevangle) * ((signed)(interpolation_weight >> 12)) / 16));
+-        viewz = FixedInterpolate(players.prevviewz, players.viewz, interpolation_weight);
++        viewz = FixedInterpolate(players[consoleplayer].prevviewz, players[consoleplayer].viewz, interpolation_weight);
+     }
+     else
+     {
+@@ -3191,20 +3208,20 @@ void R_SetupFrame(void)
+         viewx = (players_mo)->x;
+         viewy = (players_mo)->y;
+         viewangle = (players_mo)->angle;
+-        viewz = players.viewz;
++        viewz = players[consoleplayer].viewz;
+     }
+     viewxs = viewx >> FRACBITS;
+     viewyneg = -viewy;
+     viewys = viewy >> FRACBITS;
+     viewangle90 = viewangle + ANG90;
+-    extralight = players.extralight;
++    extralight = players[consoleplayer].extralight;
+ 
+     viewsin = finesine[viewangle >> ANGLETOFINESHIFT];
+     viewcos = finecosine[viewangle >> ANGLETOFINESHIFT];
+ 
+-    if (players.fixedcolormap)
++    if (players[consoleplayer].fixedcolormap)
+     {
+-        fixedcolormap = colormaps + players.fixedcolormap * 256 * sizeof(lighttable_t);
++        fixedcolormap = colormaps + players[consoleplayer].fixedcolormap * 256 * sizeof(lighttable_t);
+ 
+         walllights = scalelightfixed;
+ 
+@@ -3238,6 +3255,12 @@ void R_RenderPlayerView(void)
+     clearPlanes();
+     R_ClearSprites();
+ 
++#if defined(USE_BACKBUFFER)
++    // Wireframe / gray: blank the view area each frame since floors/ceilings aren't drawn.
++    if (wireframe || graycolumns)
++        SetDWords(backbuffer, 0, (SCREENWIDTH * (SCREENHEIGHT - SBARHEIGHT)) / 4);
++#endif
++
+     // check for new console commands.
+     NetUpdate();
+ 
+diff --git a/FASTDOOM/r_things.c b/FASTDOOM/r_things.c
+index 26c2b69..9abbed3 100644
+--- a/FASTDOOM/r_things.c
++++ b/FASTDOOM/r_things.c
+@@ -1388,7 +1388,7 @@ void R_DrawPSprite(pspdef_t *psp)
+ 
+     vis->patch = lump;
+ 
+-    if (players.powers[pw_invisibility] > 4 * 32 || players.powers[pw_invisibility] & 8)
++    if (players[consoleplayer].powers[pw_invisibility] > 4 * 32 || players[consoleplayer].powers[pw_invisibility] & 8)
+     {
+         // shadow draw
+         vis->colormap = NULL;
+@@ -1436,7 +1436,7 @@ void R_DrawPlayerSprites(void)
+     mceilingclip = negonearray;
+ 
+     // add all active psprites
+-    psp = players.psprites;
++    psp = players[consoleplayer].psprites;
+ 
+     if (psp->state)
+         R_DrawPSprite(psp);
+diff --git a/FASTDOOM/st_stuff.c b/FASTDOOM/st_stuff.c
+index 9e922e4..4d2a8ee 100644
+--- a/FASTDOOM/st_stuff.c
++++ b/FASTDOOM/st_stuff.c
+@@ -383,48 +383,48 @@ void ST_Responder(event_t *ev)
+ 			// 'dqd' cheat for toggleable god mode
+ 			if (cht_CheckCheat(&cheat_god))
+ 			{
+-				players.cheats ^= CF_GODMODE;
+-				if (players.cheats & CF_GODMODE)
++				players[consoleplayer].cheats ^= CF_GODMODE;
++				if (players[consoleplayer].cheats & CF_GODMODE)
+ 				{
+ 					if (players_mo)
+ 						players_mo->health = 100;
+ 
+-					players.health = 100;
+-					players.message = STSTR_DQDON;
++					players[consoleplayer].health = 100;
++					players[consoleplayer].message = STSTR_DQDON;
+ 				}
+ 				else
+-					players.message = STSTR_DQDOFF;
++					players[consoleplayer].message = STSTR_DQDOFF;
+ 			}
+ 			// 'fa' cheat for killer fucking arsenal
+ 			else if (cht_CheckCheat(&cheat_ammonokey))
+ 			{
+-				players.armorpoints = 200;
+-				players.armortype = 2;
++				players[consoleplayer].armorpoints = 200;
++				players[consoleplayer].armortype = 2;
+ 
+ 				for (i = 0; i < NUMWEAPONS; i++)
+-					players.weaponowned[i] = true;
++					players[consoleplayer].weaponowned[i] = true;
+ 
+ 				for (i = 0; i < NUMAMMO; i++)
+-					players.ammo[i] = players.maxammo[i];
++					players[consoleplayer].ammo[i] = players[consoleplayer].maxammo[i];
+ 
+-				players.message = STSTR_FAADDED;
++				players[consoleplayer].message = STSTR_FAADDED;
+ 			}
+ 			// 'kfa' cheat for key full ammo
+ 			else if (cht_CheckCheat(&cheat_ammo))
+ 			{
+-				players.armorpoints = 200;
+-				players.armortype = 2;
++				players[consoleplayer].armorpoints = 200;
++				players[consoleplayer].armortype = 2;
+ 
+ 				for (i = 0; i < NUMWEAPONS; i++)
+-					players.weaponowned[i] = true;
++					players[consoleplayer].weaponowned[i] = true;
+ 
+ 				for (i = 0; i < NUMAMMO; i++)
+-					players.ammo[i] = players.maxammo[i];
++					players[consoleplayer].ammo[i] = players[consoleplayer].maxammo[i];
+ 
+ 				for (i = 0; i < NUMCARDS; i++)
+-					players.cards[i] = true;
++					players[consoleplayer].cards[i] = true;
+ 
+-				players.message = STSTR_KFAADDED;
++				players[consoleplayer].message = STSTR_KFAADDED;
+ 			}
+ 			// 'mus' cheat for changing music
+ 			else if (cht_CheckCheat(&cheat_mus))
+@@ -432,7 +432,7 @@ void ST_Responder(event_t *ev)
+ 				char buf[3];
+ 				int musnum;
+ 
+-				players.message = STSTR_MUS;
++				players[consoleplayer].message = STSTR_MUS;
+ 				cht_GetParam(&cheat_mus, buf);
+ 
+ 				if (gamemode == commercial)
+@@ -440,7 +440,7 @@ void ST_Responder(event_t *ev)
+ 					musnum = mus_runnin + Mul10(buf[0] - '0') + buf[1] - '0' - 1;
+ 
+ 					if ((Mul10(buf[0] - '0') + buf[1] - '0') > 35)
+-						players.message = STSTR_NOMUS;
++						players[consoleplayer].message = STSTR_NOMUS;
+ 					else
+ 						S_ChangeMusic(musnum, true);
+ 				}
+@@ -449,19 +449,19 @@ void ST_Responder(event_t *ev)
+ 					musnum = mus_e1m1 + (buf[0] - '1') * 9 + (buf[1] - '1');
+ 
+ 					if (((buf[0] - '1') * 9 + buf[1] - '1') > 31)
+-						players.message = STSTR_NOMUS;
++						players[consoleplayer].message = STSTR_NOMUS;
+ 					else
+ 						S_ChangeMusic(musnum, true);
+ 				}
+ 			}
+ 			else if (cht_CheckCheat(&cheat_commercial_noclip))
+ 			{
+-				players.cheats ^= CF_NOCLIP;
++				players[consoleplayer].cheats ^= CF_NOCLIP;
+ 
+-				if (players.cheats & CF_NOCLIP)
+-					players.message = STSTR_NCON;
++				if (players[consoleplayer].cheats & CF_NOCLIP)
++					players[consoleplayer].message = STSTR_NCON;
+ 				else
+-					players.message = STSTR_NCOFF;
++					players[consoleplayer].message = STSTR_NCOFF;
+ 
+ 				players_mo->flags ^= MF_NOCLIP;
+ 			}
+@@ -497,22 +497,22 @@ void ST_Responder(event_t *ev)
+ 
+ 				if (position != -1)
+ 				{
+-					if (!players.powers[position])
++					if (!players[consoleplayer].powers[position])
+ 						P_NotGivePower(position);
+ 					else if (i != pw_strength)
+-						players.powers[position] = 1;
++						players[consoleplayer].powers[position] = 1;
+ 					else
+-						players.powers[position] = 0;
++						players[consoleplayer].powers[position] = 0;
+ 
+-					players.message = STSTR_BEHOLDX;
++					players[consoleplayer].message = STSTR_BEHOLDX;
+ 				}
+ 			}
+ 			// 'choppers' invulnerability & chainsaw
+ 			else if (cht_CheckCheat(&cheat_choppers))
+ 			{
+-				players.weaponowned[wp_chainsaw] = true;
+-				players.powers[pw_invulnerability] = true;
+-				players.message = STSTR_CHOPPERS;
++				players[consoleplayer].weaponowned[wp_chainsaw] = true;
++				players[consoleplayer].powers[pw_invulnerability] = true;
++				players[consoleplayer].message = STSTR_CHOPPERS;
+ 			}
+ 			// 'clev' change-level cheat
+ 			else if (cht_CheckCheat(&cheat_clev))
+@@ -548,7 +548,7 @@ void ST_Responder(event_t *ev)
+ 					return;
+ 
+ 				// So be it.
+-				players.message = STSTR_CLEV;
++				players[consoleplayer].message = STSTR_CLEV;
+ 				G_DeferedInitNew(gameskill, epsd, map);
+ 			}
+ 		}
+@@ -561,7 +561,7 @@ int ST_calcPainOffset(void)
+ 	static int lastcalc;
+ 	static int oldhealth = -1;
+ 
+-	health = players.health > 100 ? 100 : players.health;
++	health = players[consoleplayer].health > 100 ? 100 : players[consoleplayer].health;
+ 
+ 	if (health != oldhealth)
+ 	{
+@@ -589,7 +589,7 @@ void ST_updateFaceWidget(void)
+ 	// if (priority < 10)
+ 	//{
+ 	//  dead
+-	if (!players.health)
++	if (!players[consoleplayer].health)
+ 	{
+ 		priority = 9;
+ 		st_faceindex = ST_DEADFACE;
+@@ -597,17 +597,17 @@ void ST_updateFaceWidget(void)
+ 	}
+ 	//}
+ 
+-	if (priority < 9 && players.bonuscount)
++	if (priority < 9 && players[consoleplayer].bonuscount)
+ 	{
+ 		// picking up bonus
+ 		doevilgrin = 0;
+ 
+ 		for (i = 0; i < NUMWEAPONS; i++)
+ 		{
+-			if (oldweaponsowned[i] != players.weaponowned[i])
++			if (oldweaponsowned[i] != players[consoleplayer].weaponowned[i])
+ 			{
+ 				doevilgrin = 1;
+-				oldweaponsowned[i] = players.weaponowned[i];
++				oldweaponsowned[i] = players[consoleplayer].weaponowned[i];
+ 			}
+ 		}
+ 		if (doevilgrin)
+@@ -619,12 +619,12 @@ void ST_updateFaceWidget(void)
+ 		}
+ 	}
+ 
+-	if (priority < 8 && players.damagecount && players.attacker && players.attacker != players_mo)
++	if (priority < 8 && players[consoleplayer].damagecount && players[consoleplayer].attacker && players[consoleplayer].attacker != players_mo)
+ 	{
+ 		// being attacked
+ 		priority = 7;
+ 
+-		if (players.health - st_oldhealth > ST_MUCHPAIN)
++		if (players[consoleplayer].health - st_oldhealth > ST_MUCHPAIN)
+ 		{
+ 			st_facecount = ST_TURNCOUNT;
+ 			st_faceindex = ST_calcPainOffset() + ST_OUCHOFFSET;
+@@ -633,8 +633,8 @@ void ST_updateFaceWidget(void)
+ 		{
+ 			badguyangle = R_PointToAngle2(players_mo->x,
+ 										  players_mo->y,
+-										  players.attacker->x,
+-										  players.attacker->y);
++										  players[consoleplayer].attacker->x,
++										  players[consoleplayer].attacker->y);
+ 
+ 			if (badguyangle > players_mo->angle)
+ 			{
+@@ -670,11 +670,11 @@ void ST_updateFaceWidget(void)
+ 		}
+ 	}
+ 
+-	if (priority < 7 && players.damagecount)
++	if (priority < 7 && players[consoleplayer].damagecount)
+ 	{
+ 		// getting hurt because of your own damn stupidity
+ 
+-		if (players.health - st_oldhealth > ST_MUCHPAIN)
++		if (players[consoleplayer].health - st_oldhealth > ST_MUCHPAIN)
+ 		{
+ 			priority = 7;
+ 			st_facecount = ST_TURNCOUNT;
+@@ -691,7 +691,7 @@ void ST_updateFaceWidget(void)
+ 	if (priority < 6)
+ 	{
+ 		// rapid firing
+-		if (players.attackdown)
++		if (players[consoleplayer].attackdown)
+ 		{
+ 			if (lastattackdown == -1)
+ 				lastattackdown = ST_RAMPAGEDELAY;
+@@ -707,7 +707,7 @@ void ST_updateFaceWidget(void)
+ 			lastattackdown = -1;
+ 	}
+ 
+-	if (priority < 5 && ((players.cheats & CF_GODMODE) || players.powers[pw_invulnerability]))
++	if (priority < 5 && ((players[consoleplayer].cheats & CF_GODMODE) || players[consoleplayer].powers[pw_invulnerability]))
+ 	{
+ 		// invulnerability
+ 
+@@ -733,23 +733,23 @@ void ST_updateWidgets(void)
+ 	static int largeammo = 1994; // means "n/a"
+ 	int i;
+ 
+-	if (weaponinfo[players.readyweapon].ammo == am_noammo)
++	if (weaponinfo[players[consoleplayer].readyweapon].ammo == am_noammo)
+ 		w_ready.num = &largeammo;
+ 	else
+-		w_ready.num = &players.ammo[weaponinfo[players.readyweapon].ammo];
+-	w_ready.data = players.readyweapon;
++		w_ready.num = &players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo];
++	w_ready.data = players[consoleplayer].readyweapon;
+ 
+ 	// update keycard multiple widgets
+-	keyboxes[0] = players.cards[0] ? 0 : -1;
+-	if (players.cards[3])
++	keyboxes[0] = players[consoleplayer].cards[0] ? 0 : -1;
++	if (players[consoleplayer].cards[3])
+ 		keyboxes[0] = 3;
+ 
+-	keyboxes[1] = players.cards[1] ? 1 : -1;
+-	if (players.cards[4])
++	keyboxes[1] = players[consoleplayer].cards[1] ? 1 : -1;
++	if (players[consoleplayer].cards[4])
+ 		keyboxes[1] = 4;
+ 
+-	keyboxes[2] = players.cards[2] ? 2 : -1;
+-	if (players.cards[5])
++	keyboxes[2] = players[consoleplayer].cards[2] ? 2 : -1;
++	if (players[consoleplayer].cards[5])
+ 		keyboxes[2] = 5;
+ 
+ 	// refresh everything if this is him coming back to life
+@@ -760,7 +760,7 @@ void ST_Ticker(void)
+ {
+ 	st_randomnumber = M_Random_And3_Chg3is0;
+ 	ST_updateWidgets();
+-	st_oldhealth = players.health;
++	st_oldhealth = players[consoleplayer].health;
+ }
+ 
+ static int st_palette = 0;
+@@ -773,12 +773,12 @@ void ST_doPaletteStuff(void)
+ 	int cnt;
+ 	int bzc;
+ 
+-	cnt = players.damagecount;
++	cnt = players[consoleplayer].damagecount;
+ 
+-	if (players.powers[pw_strength])
++	if (players[consoleplayer].powers[pw_strength])
+ 	{
+ 		// slowly fade the berzerk out
+-		bzc = 12 - (players.powers[pw_strength] >> 6);
++		bzc = 12 - (players[consoleplayer].powers[pw_strength] >> 6);
+ 
+ 		if (bzc > cnt)
+ 			cnt = bzc;
+@@ -793,16 +793,16 @@ void ST_doPaletteStuff(void)
+ 
+ 		palette += STARTREDPALS;
+ 	}
+-	else if (players.bonuscount)
++	else if (players[consoleplayer].bonuscount)
+ 	{
+-		palette = (players.bonuscount + 7) >> 3;
++		palette = (players[consoleplayer].bonuscount + 7) >> 3;
+ 
+ 		if (palette > NUMBONUSPALS - 1)
+ 			palette = NUMBONUSPALS - 1;
+ 
+ 		palette += STARTBONUSPALS;
+ 	}
+-	else if (players.powers[pw_ironfeet] > 4 * 32 || players.powers[pw_ironfeet] & 8)
++	else if (players[consoleplayer].powers[pw_ironfeet] > 4 * 32 || players[consoleplayer].powers[pw_ironfeet] & 8)
+ 		palette = RADIATIONPAL;
+ 	else
+ 		palette = 0;
+@@ -1423,7 +1423,7 @@ void ST_initData(void)
+ 	st_oldhealth = -1;
+ 
+ 	for (i = 0; i < NUMWEAPONS; i++)
+-		oldweaponsowned[i] = players.weaponowned[i];
++		oldweaponsowned[i] = players[consoleplayer].weaponowned[i];
+ 
+ 	for (i = 0; i < 3; i++)
+ 		keyboxes[i] = -1;
+@@ -1438,18 +1438,18 @@ void ST_createWidgets_mini(void)
+ 				  SCALED_SCREENWIDTH - 50,
+ 				  SCALED_SCREENHEIGHT - 30 / 2,
+ 				  shortnum,
+-				  &players.ammo[weaponinfo[players.readyweapon].ammo],
++				  &players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo],
+ 				  &st_statusbaron);
+ 
+ 	// the last weapon type
+-	w_ready.data = players.readyweapon;
++	w_ready.data = players[consoleplayer].readyweapon;
+ 
+ 	// health percentage
+ 	STlib_initNum(&(w_health.n),
+ 				  SCALED_SCREENWIDTH - 50,
+ 				  SCALED_SCREENHEIGHT - 20 / 2,
+ 				  shortnum,
+-				  &players.health,
++				  &players[consoleplayer].health,
+ 				  &st_statusbaron);
+ 
+ 	// faces
+@@ -1465,7 +1465,7 @@ void ST_createWidgets_mini(void)
+ 				  SCALED_SCREENWIDTH - 50,
+ 				  SCALED_SCREENHEIGHT - 10 / 2,
+ 				  shortnum,
+-				  &players.armorpoints,
++				  &players[consoleplayer].armorpoints,
+ 				  &st_statusbaron);
+ 
+ 	// keyboxes 0-2
+@@ -1498,18 +1498,18 @@ void ST_createWidgets_mini(void)
+ 				  SCALED_SCREENWIDTH - 50,
+ 				  SCALED_SCREENHEIGHT - 30,
+ 				  shortnum,
+-				  &players.ammo[weaponinfo[players.readyweapon].ammo],
++				  &players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo],
+ 				  &st_statusbaron);
+ 
+ 	// the last weapon type
+-	w_ready.data = players.readyweapon;
++	w_ready.data = players[consoleplayer].readyweapon;
+ 
+ 	// health percentage
+ 	STlib_initNum(&(w_health.n),
+ 				  SCALED_SCREENWIDTH - 50,
+ 				  SCALED_SCREENHEIGHT - 20,
+ 				  shortnum,
+-				  &players.health,
++				  &players[consoleplayer].health,
+ 				  &st_statusbaron);
+ 
+ 	// faces
+@@ -1525,7 +1525,7 @@ void ST_createWidgets_mini(void)
+ 				  SCALED_SCREENWIDTH - 50,
+ 				  SCALED_SCREENHEIGHT - 10,
+ 				  shortnum,
+-				  &players.armorpoints,
++				  &players[consoleplayer].armorpoints,
+ 				  &st_statusbaron);
+ 
+ 	// keyboxes 0-2
+@@ -1561,18 +1561,18 @@ void ST_createWidgets(void)
+ 				  ST_AMMOX,
+ 				  86,
+ 				  tallnum,
+-				  &players.ammo[weaponinfo[players.readyweapon].ammo],
++				  &players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo],
+ 				  &st_statusbaron);
+ 
+ 	// the last weapon type
+-	w_ready.data = players.readyweapon;
++	w_ready.data = players[consoleplayer].readyweapon;
+ 
+ 	// health percentage
+ 	STlib_initPercent(&w_health,
+ 					  ST_HEALTHX,
+ 					  86,
+ 					  tallnum,
+-					  &players.health,
++					  &players[consoleplayer].health,
+ 					  &st_statusbaron,
+ 					  tallpercent);
+ 
+@@ -1587,37 +1587,37 @@ void ST_createWidgets(void)
+ 	STlib_initMultIcon(&w_arms[0],
+ 					   ST_ARMSX,
+ 					   86,
+-					   arms[0], (int *)&players.weaponowned[1],
++					   arms[0], (int *)&players[consoleplayer].weaponowned[1],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[1],
+ 					   ST_ARMSX + ST_ARMSXSPACE,
+ 					   86,
+-					   arms[1], (int *)&players.weaponowned[2],
++					   arms[1], (int *)&players[consoleplayer].weaponowned[2],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[2],
+ 					   ST_ARMSX + 2 * ST_ARMSXSPACE,
+ 					   86,
+-					   arms[2], (int *)&players.weaponowned[3],
++					   arms[2], (int *)&players[consoleplayer].weaponowned[3],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[3],
+ 					   ST_ARMSX,
+ 					   86 + 5,
+-					   arms[3], (int *)&players.weaponowned[4],
++					   arms[3], (int *)&players[consoleplayer].weaponowned[4],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[4],
+ 					   ST_ARMSX + ST_ARMSXSPACE,
+ 					   86 + 5,
+-					   arms[4], (int *)&players.weaponowned[5],
++					   arms[4], (int *)&players[consoleplayer].weaponowned[5],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[5],
+ 					   ST_ARMSX + 2 * ST_ARMSXSPACE,
+ 					   86 + 5,
+-					   arms[5], (int *)&players.weaponowned[6],
++					   arms[5], (int *)&players[consoleplayer].weaponowned[6],
+ 					   &st_statusbaron);
+ 
+ 	// faces
+@@ -1633,7 +1633,7 @@ void ST_createWidgets(void)
+ 					  ST_ARMORX,
+ 					  86,
+ 					  tallnum,
+-					  &players.armorpoints,
++					  &players[consoleplayer].armorpoints,
+ 					  &st_statusbaron, tallpercent);
+ 
+ 	// keyboxes 0-2
+@@ -1663,28 +1663,28 @@ void ST_createWidgets(void)
+ 				  ST_AMMO0X,
+ 				  87,
+ 				  shortnum,
+-				  &players.ammo[0],
++				  &players[consoleplayer].ammo[0],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_ammo[1],
+ 				  ST_AMMO1X,
+ 				  90,
+ 				  shortnum,
+-				  &players.ammo[1],
++				  &players[consoleplayer].ammo[1],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_ammo[2],
+ 				  ST_AMMO2X,
+ 				  96,
+ 				  shortnum,
+-				  &players.ammo[2],
++				  &players[consoleplayer].ammo[2],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_ammo[3],
+ 				  ST_AMMO3X,
+ 				  93,
+ 				  shortnum,
+-				  &players.ammo[3],
++				  &players[consoleplayer].ammo[3],
+ 				  &st_statusbaron);
+ 
+ 	// max ammo count (all four kinds)
+@@ -1692,28 +1692,28 @@ void ST_createWidgets(void)
+ 				  ST_MAXAMMO0X,
+ 				  87,
+ 				  shortnum,
+-				  &players.maxammo[0],
++				  &players[consoleplayer].maxammo[0],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_maxammo[1],
+ 				  ST_MAXAMMO1X,
+ 				  90,
+ 				  shortnum,
+-				  &players.maxammo[1],
++				  &players[consoleplayer].maxammo[1],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_maxammo[2],
+ 				  ST_MAXAMMO2X,
+ 				  96,
+ 				  shortnum,
+-				  &players.maxammo[2],
++				  &players[consoleplayer].maxammo[2],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_maxammo[3],
+ 				  ST_MAXAMMO3X,
+ 				  93,
+ 				  shortnum,
+-				  &players.maxammo[3],
++				  &players[consoleplayer].maxammo[3],
+ 				  &st_statusbaron);
+ }
+ #else
+@@ -1725,18 +1725,18 @@ void ST_createWidgets(void)
+ 				  ST_AMMOX,
+ 				  ST_AMMOY,
+ 				  tallnum,
+-				  &players.ammo[weaponinfo[players.readyweapon].ammo],
++				  &players[consoleplayer].ammo[weaponinfo[players[consoleplayer].readyweapon].ammo],
+ 				  &st_statusbaron);
+ 
+ 	// the last weapon type
+-	w_ready.data = players.readyweapon;
++	w_ready.data = players[consoleplayer].readyweapon;
+ 
+ 	// health percentage
+ 	STlib_initPercent(&w_health,
+ 					  ST_HEALTHX,
+ 					  ST_HEALTHY,
+ 					  tallnum,
+-					  &players.health,
++					  &players[consoleplayer].health,
+ 					  &st_statusbaron,
+ 					  tallpercent);
+ 
+@@ -1751,37 +1751,37 @@ void ST_createWidgets(void)
+ 	STlib_initMultIcon(&w_arms[0],
+ 					   ST_ARMSX,
+ 					   ST_ARMSY,
+-					   arms[0], (int *)&players.weaponowned[1],
++					   arms[0], (int *)&players[consoleplayer].weaponowned[1],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[1],
+ 					   ST_ARMSX + ST_ARMSXSPACE,
+ 					   ST_ARMSY,
+-					   arms[1], (int *)&players.weaponowned[2],
++					   arms[1], (int *)&players[consoleplayer].weaponowned[2],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[2],
+ 					   ST_ARMSX + 2 * ST_ARMSXSPACE,
+ 					   ST_ARMSY,
+-					   arms[2], (int *)&players.weaponowned[3],
++					   arms[2], (int *)&players[consoleplayer].weaponowned[3],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[3],
+ 					   ST_ARMSX,
+ 					   ST_ARMSY + 10,
+-					   arms[3], (int *)&players.weaponowned[4],
++					   arms[3], (int *)&players[consoleplayer].weaponowned[4],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[4],
+ 					   ST_ARMSX + ST_ARMSXSPACE,
+ 					   ST_ARMSY + 10,
+-					   arms[4], (int *)&players.weaponowned[5],
++					   arms[4], (int *)&players[consoleplayer].weaponowned[5],
+ 					   &st_statusbaron);
+ 
+ 	STlib_initMultIcon(&w_arms[5],
+ 					   ST_ARMSX + 2 * ST_ARMSXSPACE,
+ 					   ST_ARMSY + 10,
+-					   arms[5], (int *)&players.weaponowned[6],
++					   arms[5], (int *)&players[consoleplayer].weaponowned[6],
+ 					   &st_statusbaron);
+ 
+ 	// faces
+@@ -1797,7 +1797,7 @@ void ST_createWidgets(void)
+ 					  ST_ARMORX,
+ 					  ST_ARMORY,
+ 					  tallnum,
+-					  &players.armorpoints,
++					  &players[consoleplayer].armorpoints,
+ 					  &st_statusbaron, tallpercent);
+ 
+ 	// keyboxes 0-2
+@@ -1827,28 +1827,28 @@ void ST_createWidgets(void)
+ 				  ST_AMMO0X,
+ 				  ST_AMMO0Y,
+ 				  shortnum,
+-				  &players.ammo[0],
++				  &players[consoleplayer].ammo[0],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_ammo[1],
+ 				  ST_AMMO1X,
+ 				  ST_AMMO1Y,
+ 				  shortnum,
+-				  &players.ammo[1],
++				  &players[consoleplayer].ammo[1],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_ammo[2],
+ 				  ST_AMMO2X,
+ 				  ST_AMMO2Y,
+ 				  shortnum,
+-				  &players.ammo[2],
++				  &players[consoleplayer].ammo[2],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_ammo[3],
+ 				  ST_AMMO3X,
+ 				  ST_AMMO3Y,
+ 				  shortnum,
+-				  &players.ammo[3],
++				  &players[consoleplayer].ammo[3],
+ 				  &st_statusbaron);
+ 
+ 	// max ammo count (all four kinds)
+@@ -1856,28 +1856,28 @@ void ST_createWidgets(void)
+ 				  ST_MAXAMMO0X,
+ 				  ST_MAXAMMO0Y,
+ 				  shortnum,
+-				  &players.maxammo[0],
++				  &players[consoleplayer].maxammo[0],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_maxammo[1],
+ 				  ST_MAXAMMO1X,
+ 				  ST_MAXAMMO1Y,
+ 				  shortnum,
+-				  &players.maxammo[1],
++				  &players[consoleplayer].maxammo[1],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_maxammo[2],
+ 				  ST_MAXAMMO2X,
+ 				  ST_MAXAMMO2Y,
+ 				  shortnum,
+-				  &players.maxammo[2],
++				  &players[consoleplayer].maxammo[2],
+ 				  &st_statusbaron);
+ 
+ 	STlib_initNum(&w_maxammo[3],
+ 				  ST_MAXAMMO3X,
+ 				  ST_MAXAMMO3Y,
+ 				  shortnum,
+-				  &players.maxammo[3],
++				  &players[consoleplayer].maxammo[3],
+ 				  &st_statusbaron);
+ }
+ #endif
+diff --git a/FASTDOOM/wi_stuff.c b/FASTDOOM/wi_stuff.c
+index 5291d03..cabbc3a 100644
+--- a/FASTDOOM/wi_stuff.c
++++ b/FASTDOOM/wi_stuff.c
+@@ -1071,11 +1071,51 @@ void WI_updateStats(void)
+ 	}
+ }
+ 
++#if defined(MODE_X) || defined(MODE_Y) || defined(MODE_VBE2_DIRECT) || defined(USE_BACKBUFFER) || defined(MODE_Y_HALF)
++// Phase F polish: minimal deathmatch frag column. Vanilla had a full
++// N x N grid; this prints each in-game player's total frags as a column
++// of WINUM digits. Keeps the principle ("no invented UX") within reason
++// — same digits the original drawer used, same WI_drawNum helper.
++static void WI_drawDeathmatchStats(void)
++{
++	int slot, i, total;
++	int y, rowh;
++
++	WI_slamBackground();
++	WI_drawAnimatedBack();
++	WI_drawLF();
++
++	rowh = num[0]->height + 4;
++	y = SP_STATSY;
++
++	for (slot = 0; slot < MAXPLAYERS; slot++)
++	{
++		if (!playeringame[slot]) continue;
++		total = 0;
++		for (i = 0; i < MAXPLAYERS; i++) total += players[slot].frags[i];
++		// Player number on the left, frag total on the right.
++		WI_drawNum(SP_STATSX + num[0]->width, y, slot + 1);
++		WI_drawNum(320 - SP_STATSX, y, total);
++		y += rowh;
++		if (y > SP_TIMEY - rowh) break;
++	}
++}
++#endif
++
+ void WI_drawStats(void)
+ {
+ 	// line height
+ 	int lh;
+ 
++#if defined(MODE_X) || defined(MODE_Y) || defined(MODE_VBE2_DIRECT) || defined(USE_BACKBUFFER) || defined(MODE_Y_HALF)
++	// Deathmatch: skip kills/items/secret/par layout; show frag totals.
++	if (deathmatch && numplayers > 1)
++	{
++		WI_drawDeathmatchStats();
++		return;
++	}
++#endif
++
+ 	lh = (3 * num[0]->height) / 2;
+ 
+ 	WI_slamBackground();
+@@ -1183,7 +1223,7 @@ void WI_checkForAccelerate(void)
+ 	int i;
+ 	player_t *player;
+ 
+-	player = &players;
++	player = &players[consoleplayer];
+ 
+ 	if (player->cmd.buttons & BT_ATTACK)
+ 	{
+diff --git a/build.sh b/build.sh
+index b06ab1f..c85752d 100755
+--- a/build.sh
++++ b/build.sh
+@@ -44,6 +44,11 @@ shift 1
+ if [ "$target" = "fdoom.exe" ]; then
+   buildopts="-dMODE_Y"
+ 
++elif [ "$target" = "fdoom13h.exe" ]; then
++  # VGA mode 13h direct (linear 8 bpp); compiles in R_DrawColumnWireframe.
++  # The legacy FDOOM13H.EXE in this tree was built with this same define.
++  buildopts="-dMODE_13H"
++
+ elif [ "$target" = "fdoomh.exe" ]; then
+   buildopts="-dMODE_Y_HALF -dSCREENWIDTH=320 -dSCREENHEIGHT=100"
+ 
+@@ -59,6 +64,9 @@ elif [ "$target" = "fdoomega.exe" ]; then
+ elif [ "$target" = "fdoombwc.exe" ]; then
+   buildopts="-dMODE_CGA_BW"
+ 
++elif [ "$target" = "fdoomcpq.exe" ]; then
++  buildopts="-dMODE_CPQ -dSCREENWIDTH=160 -dSCREENHEIGHT=100"
++
+ elif [ "$target" = "fdoomhgc.exe" ]; then
+   buildopts="-dMODE_HERC"
+ 

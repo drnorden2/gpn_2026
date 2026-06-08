@@ -1,0 +1,12 @@
+# Example caption track (committed, original text — safe to publish).
+# Format:  start end  text     (frames 0-based, inclusive)
+#   - lines starting with '#' are comments; blank lines ignored
+#   - prefix the text with '@<row>' to choose the row (default = row 23, a
+#     subtitle band near the bottom); rows are 0..24
+#
+# Build a captioned movie with:
+#   /usr/bin/python3 encode_captioned.py caption/captions.example.txt
+0    80   Box-pixel video on a 1986 plasma.
+90   180  Real ROM text over the box image...
+190  280  ...via the half-font + inversion trick.
+290  359  @23 80x25 cells, 160x100 boxes, one frame.
